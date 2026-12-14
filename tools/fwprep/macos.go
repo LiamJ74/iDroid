@@ -722,7 +722,8 @@ var macCoreAgents = map[string]bool{
 	"com.apple.wallpaper.agent":                true,
 	// WidgetKit's timeline daemon. Without it, desktop widgets have no entry to draw and
 	// stay blank white cards. Keep its original event triggers as well.
-	"com.apple.chronod": true,
+	"com.apple.chronod":    true,
+	"dev.idroid.clipboard": true,
 }
 
 // Cloud, Siri/AI, and hardware-only agents that consume gigabytes of RAM or

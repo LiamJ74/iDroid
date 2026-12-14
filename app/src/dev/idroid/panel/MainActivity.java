@@ -198,6 +198,7 @@ public final class MainActivity extends Activity {
     private int lastDensityDpi;
     private MacControls macControls;
     private MacExternalDisplay macExternal;
+    private MacClipboard macClipboard;
     private final ReturnKey returnKey = new ReturnKey();
     private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
     private int bootWatched = -1;  // the boot that watcher belongs to: a new boot gets its own
@@ -1025,6 +1026,7 @@ public final class MainActivity extends Activity {
         bluetooth.focus(resumed && hasFocus && !isInPictureInPictureMode());
         if (hasFocus) GuestClipboard.onPanelFocus(this);
         inputFocus(hasFocus && resumed && !isInPictureInPictureMode());
+        if (hasFocus && macClipboard != null) macClipboard.onFocus();
         if (hasFocus) {
             if (decor != null) decor.removeCallbacks(releaseKeysIfUnfocused);
             applyPanelBrightness();
@@ -1128,6 +1130,10 @@ public final class MainActivity extends Activity {
         else registerReceiver(ringerMode, ringer);
         if (macExternal != null) macExternal.start();
         if (Device.current(this) == Device.PHONE) motionLink = MotionLink.start(this);
+        if (mac) {
+            macClipboard = new MacClipboard(this, new java.io.File(Kernel.home(this), "root"));
+            macClipboard.start();
+        }
         if (Device.current(this).ios()) LocationLink.start(this);  // while iDroid is in front (where the permission is granted)
         // What iOS puts in On My iPhone > Send to Android, in Download/iOS.
         if (Device.current(this).ios()) SendToAndroid.start(this);
@@ -1386,6 +1392,7 @@ public final class MainActivity extends Activity {
         link.stop();
         if (homeReady != null) homeReady.stop();
         if (macExternal != null) macExternal.stop();
+        if (macClipboard != null) { macClipboard.stop(); macClipboard = null; }
         hasSyncedRefresh = false;
         powerSave = false;
         thermalStatus = 0;

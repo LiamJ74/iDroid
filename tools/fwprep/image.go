@@ -20,9 +20,10 @@ import (
 	"idroid/tools/fwprep/aea"
 )
 
-// image is an APFS image open for reading: a plain one, or an AEA archive of one,
-// decrypted as it is read (with the key from Apple's key server). Its source allows
-// concurrent reads; an apfs.Reader does not, so each goroutine takes one of its own.
+// image is an APFS image open for reading: a plain one, an AEA archive of one
+// (decrypted as it is read with the key from Apple's key server), or an APFS-backed
+// UDIF disk image (.dmg; HFS+ images are not read). Its source allows concurrent
+// reads; an apfs.Reader does not, so each goroutine takes one of its own.
 type image struct {
 	path   string
 	file   *os.File

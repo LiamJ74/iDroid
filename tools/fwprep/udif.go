@@ -13,16 +13,17 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/zlib"
+	"container/list"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"sync"
 
 	"github.com/blacktop/go-plist"
 	"github.com/blacktop/lzfse-cgo"
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/ulikunitz/xz"
 	"github.com/ulikunitz/xz/lzma"
 )
@@ -41,6 +42,11 @@ const (
 	udifEnd      = 0xffffffff
 	udifMishHead = 204
 	udifChunkLen = 40
+
+	// Cap a single compressed chunk's encoded and decoded sizes so malformed block
+	// tables cannot trigger multi-gigabyte allocations. Raw and zero runs stream
+	// directly and are not subject to this cap.
+	udifMaxCompressedChunk = 64 << 20
 )
 
 type udifChunk struct {
@@ -49,14 +55,74 @@ type udifChunk struct {
 	offset, length  uint64 // in the file
 }
 
-// udif is the disk of a UDIF image. Decompressed chunks are kept in a small cache: a reader
-// asks for blocks one by one, and many fall in the same chunk.
+type udifCacheEntry struct {
+	key  int
+	data []byte
+}
+
+// udifCache is a byte-budgeted LRU cache for decompressed UDIF chunks.
+type udifCache struct {
+	mu       sync.Mutex
+	ll       *list.List
+	entries  map[int]*list.Element
+	bytes    int64
+	maxBytes int64
+}
+
+func newUDIFCache(maxBytes int64) *udifCache {
+	return &udifCache{
+		ll:       list.New(),
+		entries:  map[int]*list.Element{},
+		maxBytes: maxBytes,
+	}
+}
+
+func (c *udifCache) get(key int) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		c.ll.MoveToFront(el)
+		return el.Value.(*udifCacheEntry).data, true
+	}
+	return nil, false
+}
+
+func (c *udifCache) add(key int, data []byte) {
+	if c.maxBytes <= 0 || int64(len(data)) > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		ent := el.Value.(*udifCacheEntry)
+		c.bytes += int64(len(data)) - int64(len(ent.data))
+		ent.data = data
+		c.ll.MoveToFront(el)
+	} else {
+		el := c.ll.PushFront(&udifCacheEntry{key: key, data: data})
+		c.entries[key] = el
+		c.bytes += int64(len(data))
+	}
+	for c.bytes > c.maxBytes {
+		back := c.ll.Back()
+		if back == nil {
+			break
+		}
+		ent := c.ll.Remove(back).(*udifCacheEntry)
+		delete(c.entries, ent.key)
+		c.bytes -= int64(len(ent.data))
+	}
+}
+
+// udif is the disk of a UDIF image. Decompressed chunks are kept in a byte-bounded
+// LRU cache: a reader asks for blocks one by one, and many fall in the same chunk.
+// Raw and zero runs are served directly without materializing whole runs.
 type udif struct {
 	src    io.ReaderAt
 	chunks []udifChunk // by sector
 	size   int64
-	cache  *lru.Cache[int, []byte]
-	locks  []sync.Mutex // a chunk is decompressed once, chunks in parallel
+	cache  *udifCache
+	locks  [64]sync.Mutex // striped locks so chunks decompress once and in parallel
 }
 
 // isUDIF reports whether the file ends in a UDIF trailer.
@@ -70,6 +136,9 @@ func isUDIF(src io.ReaderAt, size int64) bool {
 }
 
 func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
+	if size < udifSector {
+		return nil, errors.New("not a UDIF image")
+	}
 	koly := make([]byte, udifSector)
 	if _, err := src.ReadAt(koly, size-udifSector); err != nil {
 		return nil, err
@@ -78,9 +147,10 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 	if string(koly[:4]) != "koly" {
 		return nil, errors.New("not a UDIF image")
 	}
+	usize := uint64(size)
 	dataFork := be.Uint64(koly[24:])
 	xmlOff, xmlLen := be.Uint64(koly[216:]), be.Uint64(koly[224:])
-	if xmlLen == 0 || xmlLen > 64<<20 || int64(xmlOff+xmlLen) > size {
+	if xmlLen == 0 || xmlLen > 64<<20 || xmlOff > usize || xmlLen > usize-xmlOff {
 		return nil, errors.New("UDIF image without its property list")
 	}
 	raw := make([]byte, xmlLen)
@@ -93,6 +163,10 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 	}
 	fork, _ := doc["resource-fork"].(map[string]any)
 	blkx, _ := fork["blkx"].([]any)
+	if len(blkx) == 0 {
+		return nil, errors.New("UDIF image without block tables")
+	}
+	const maxSectors = uint64(math.MaxInt64 / udifSector)
 	d := &udif{src: src}
 	for _, b := range blkx {
 		entry, _ := b.(map[string]any)
@@ -101,21 +175,50 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 			return nil, errors.New("UDIF block table without its mish header")
 		}
 		first, dataOff := be.Uint64(m[8:]), be.Uint64(m[24:])
-		n := int(be.Uint32(m[200:]))
-		if len(m) < udifMishHead+n*udifChunkLen {
+		n := uint64(be.Uint32(m[200:]))
+		if n > uint64(len(m)-udifMishHead)/udifChunkLen {
 			return nil, errors.New("UDIF block table cut short")
 		}
-		for i := 0; i < n; i++ {
+		for i := uint64(0); i < n; i++ {
 			c := m[udifMishHead+i*udifChunkLen:]
-			ch := udifChunk{
-				kind:    be.Uint32(c),
-				sector:  first + be.Uint64(c[8:]),
-				sectors: be.Uint64(c[16:]),
-				offset:  dataFork + dataOff + be.Uint64(c[24:]),
-				length:  be.Uint64(c[32:]),
-			}
-			if ch.kind == udifComment || ch.kind == udifEnd || ch.sectors == 0 {
+			kind := be.Uint32(c)
+			relSector := be.Uint64(c[8:])
+			sectors := be.Uint64(c[16:])
+			relOff := be.Uint64(c[24:])
+			length := be.Uint64(c[32:])
+			if kind == udifComment || kind == udifEnd || sectors == 0 {
 				continue
+			}
+			if first > maxSectors || relSector > maxSectors-first {
+				return nil, errors.New("UDIF chunk sector out of range")
+			}
+			sector := first + relSector
+			if sectors > maxSectors-sector {
+				return nil, errors.New("UDIF chunk size out of range")
+			}
+			decodedBytes := sectors * udifSector
+			var offset uint64
+			if kind != udifZero && kind != udifIgnore {
+				if dataFork > usize || dataOff > usize-dataFork || relOff > usize-dataFork-dataOff {
+					return nil, errors.New("UDIF chunk outside the file")
+				}
+				offset = dataFork + dataOff + relOff
+				if length > usize-offset {
+					return nil, errors.New("UDIF chunk outside the file")
+				}
+				if kind == udifRaw && length < decodedBytes {
+					return nil, fmt.Errorf("UDIF raw chunk at sector %d is truncated (%d bytes of %d)", sector, length, decodedBytes)
+				}
+				if kind != udifRaw && (decodedBytes > udifMaxCompressedChunk || length > udifMaxCompressedChunk) {
+					return nil, fmt.Errorf("UDIF compressed chunk at sector %d exceeds size limit", sector)
+				}
+			}
+			ch := udifChunk{
+				kind:    kind,
+				sector:  sector,
+				sectors: sectors,
+				offset:  offset,
+				length:  length,
 			}
 			d.chunks = append(d.chunks, ch)
 			if end := int64(ch.sector+ch.sectors) * udifSector; end > d.size {
@@ -124,17 +227,22 @@ func openUDIF(src io.ReaderAt, size int64) (*udif, error) {
 		}
 	}
 	sort.Slice(d.chunks, func(i, j int) bool { return d.chunks[i].sector < d.chunks[j].sector })
-	var err error
-	d.locks = make([]sync.Mutex, len(d.chunks))
-	if d.cache, err = lru.New[int, []byte](4 * workers); err != nil {
-		return nil, err
+	for i := 1; i < len(d.chunks); i++ {
+		if d.chunks[i].sector < d.chunks[i-1].sector+d.chunks[i-1].sectors {
+			return nil, errors.New("UDIF chunks overlap")
+		}
 	}
+	budget := int64(min(max(workers, 1)*8+32, 128)) << 20
+	d.cache = newUDIFCache(budget)
 	return d, nil
 }
 
 func (d *udif) Size() int64 { return d.size }
 
 func (d *udif) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("UDIF read at negative offset")
+	}
 	n := 0
 	for n < len(p) {
 		pos := off + int64(n)
@@ -154,37 +262,67 @@ func (d *udif) ReadAt(p []byte, off int64) (int, error) {
 			n += k
 			continue
 		}
+		c := d.chunks[i]
+		start := int64(c.sector) * udifSector
+		end := int64(c.sector+c.sectors) * udifSector
+		from := pos - start
+		k := int(min(int64(len(p)-n), end-pos))
+		switch c.kind {
+		case udifZero, udifIgnore:
+			clear(p[n : n+k])
+			n += k
+			continue
+		case udifRaw:
+			rn, err := d.src.ReadAt(p[n:n+k], int64(c.offset)+from)
+			n += rn
+			if rn < k {
+				if err == nil || err == io.EOF {
+					err = io.ErrUnexpectedEOF
+				}
+				return n, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
+			}
+			if err != nil && err != io.EOF {
+				return n, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
+			}
+			continue
+		}
 		data, err := d.chunk(i)
 		if err != nil {
 			return n, err
 		}
-		from := pos - int64(d.chunks[i].sector)*udifSector
 		n += copy(p[n:], data[from:])
 	}
 	return n, nil
 }
 
 func (d *udif) chunk(i int) ([]byte, error) {
-	if b, ok := d.cache.Get(i); ok {
+	if b, ok := d.cache.get(i); ok {
 		return b, nil
 	}
-	d.locks[i].Lock()
-	defer d.locks[i].Unlock()
-	if b, ok := d.cache.Get(i); ok {
+	lock := &d.locks[i%len(d.locks)]
+	lock.Lock()
+	defer lock.Unlock()
+	if b, ok := d.cache.get(i); ok {
 		return b, nil
 	}
 	c := d.chunks[i]
-	out := make([]byte, c.sectors*udifSector)
-	if c.kind != udifZero && c.kind != udifIgnore {
-		in := make([]byte, c.length)
-		if _, err := d.src.ReadAt(in, int64(c.offset)); err != nil {
-			return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
-		}
-		if err := udifDecode(c.kind, in, out); err != nil {
-			return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
-		}
+	decodedBytes := c.sectors * udifSector
+	if decodedBytes > udifMaxCompressedChunk || c.length > udifMaxCompressedChunk {
+		return nil, fmt.Errorf("UDIF chunk at sector %d: exceeds size limit", c.sector)
 	}
-	d.cache.Add(i, out)
+	in := make([]byte, c.length)
+	if rn, err := d.src.ReadAt(in, int64(c.offset)); rn != len(in) || (err != nil && err != io.EOF) {
+		if err == nil || err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
+	}
+	// Reserve one extra byte of capacity so LZFSE can detect overlong streams.
+	out := make([]byte, decodedBytes, decodedBytes+1)
+	if err := udifDecode(c.kind, in, out); err != nil {
+		return nil, fmt.Errorf("UDIF chunk at sector %d: %w", c.sector, err)
+	}
+	d.cache.add(i, out)
 	return out, nil
 }
 
@@ -192,13 +330,25 @@ func udifDecode(kind uint32, in, out []byte) error {
 	var r io.Reader
 	switch kind {
 	case udifRaw:
+		if len(in) < len(out) {
+			return fmt.Errorf("raw chunk has %d bytes of %d", len(in), len(out))
+		}
 		copy(out, in)
 		return nil
 	case udifADC:
 		return adcDecode(in, out)
 	case udifLZFSE:
-		if n := lzfse.DecodeBufferInto(in, out); n != len(out) {
+		buf := out
+		if cap(out) > len(out) {
+			buf = out[:len(out)+1]
+		} else {
+			buf = make([]byte, len(out)+1)
+		}
+		if n := lzfse.DecodeBufferInto(in, buf); n != len(out) {
 			return fmt.Errorf("LZFSE gave %d bytes of %d", n, len(out))
+		}
+		if cap(out) <= len(out) {
+			copy(out, buf)
 		}
 		return nil
 	case udifZlib:
@@ -206,6 +356,7 @@ func udifDecode(kind uint32, in, out []byte) error {
 		if err != nil {
 			return err
 		}
+		defer z.Close()
 		r = z
 	case udifBzip2:
 		r = bzip2.NewReader(bytes.NewReader(in))
@@ -222,16 +373,25 @@ func udifDecode(kind uint32, in, out []byte) error {
 	default:
 		return fmt.Errorf("unknown chunk type %#x", kind)
 	}
-	_, err := io.ReadFull(r, out)
-	return err
+	if _, err := io.ReadFull(r, out); err != nil {
+		return err
+	}
+	var extra [1]byte
+	if n, err := r.Read(extra[:]); n != 0 || err != io.EOF {
+		if err != nil && err != io.EOF {
+			return err
+		}
+		return errors.New("compressed chunk has trailing data")
+	}
+	return nil
 }
 
 // adcDecode undoes Apple Data Compression, an LZ77 of three kinds of op: a literal run
 // (high bit set), a long match (0x40 set, 16-bit distance) and a short one (10-bit
 // distance).
 func adcDecode(in, out []byte) error {
-	o := 0
-	for i := 0; i < len(in) && o < len(out); {
+	o, i := 0, 0
+	for i < len(in) && o < len(out) {
 		b := in[i]
 		var length, dist int
 		switch {
@@ -265,6 +425,12 @@ func adcDecode(in, out []byte) error {
 		}
 		o += length
 	}
+	if o != len(out) {
+		return fmt.Errorf("ADC gave %d bytes of %d", o, len(out))
+	}
+	if i != len(in) {
+		return errors.New("ADC trailing input")
+	}
 	return nil
 }
 
@@ -282,21 +448,35 @@ func apfsPartition(disk io.ReaderAt, size int64) (io.ReaderAt, int64, error) {
 	hdr := make([]byte, 92)
 	if _, err := disk.ReadAt(hdr, udifSector); err == nil && string(hdr[:8]) == "EFI PART" {
 		le := binary.LittleEndian
-		table, count, entry := int64(le.Uint64(hdr[72:])), int(le.Uint32(hdr[80:])), int64(le.Uint32(hdr[84:]))
-		if entry < 128 || count > 1024 {
+		tableLBA := le.Uint64(hdr[72:])
+		count := uint64(le.Uint32(hdr[80:]))
+		entrySize := uint64(le.Uint32(hdr[84:]))
+		if entrySize < 128 || count > 1024 || size < 0 {
 			return nil, 0, errors.New("GPT with a malformed partition table")
 		}
-		e := make([]byte, entry)
-		for i := 0; i < count; i++ {
-			if _, err := disk.ReadAt(e, table*udifSector+int64(i)*entry); err != nil {
+		usize := uint64(size)
+		if tableLBA > usize/udifSector {
+			return nil, 0, errors.New("GPT with a malformed partition table")
+		}
+		tableOff := tableLBA * udifSector
+		if count > 0 && entrySize > (usize-tableOff)/count {
+			return nil, 0, errors.New("GPT with a malformed partition table")
+		}
+		var e [48]byte
+		for i := uint64(0); i < count; i++ {
+			if _, err := disk.ReadAt(e[:], int64(tableOff+i*entrySize)); err != nil {
 				return nil, 0, err
 			}
-			first, last := int64(le.Uint64(e[32:])), int64(le.Uint64(e[40:]))
+			first, last := le.Uint64(e[32:]), le.Uint64(e[40:])
 			if !bytes.Equal(e[:16], apfsGUID) || last < first {
 				continue
 			}
-			off, n := first*udifSector, (last-first+1)*udifSector
-			if off+n > size || !isNX(off) {
+			if first > usize/udifSector || last >= usize/udifSector {
+				continue
+			}
+			off := int64(first * udifSector)
+			n := int64((last - first + 1) * udifSector)
+			if !isNX(off) {
 				continue
 			}
 			return io.NewSectionReader(disk, off, n), n, nil

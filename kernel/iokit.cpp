@@ -5730,6 +5730,18 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else if (cls == "IOHIDResource") {
         out.ret = async ? kIOReturnUnsupported : button_method(*conn, selector, scalars, inband);
         if (out.ret) return true;
+      } else if (cls == "AppleAPFSContainer" && selector == 13) {
+        // APFSVolumeGetUnlockRecordOrHint: a user's FileVault unlock record. The volumes here
+        // are not encrypted and keep none.
+        out.ret = kIOReturnUnsupported;
+        return true;
+      } else if (cls == "AppleAPFSContainer" && selector == 55 && inband_out >= 8) {
+        // APFSVolumeListUUIDsOfUnlockRecords: u64 count of unlock records (then selector 14
+        // reads them). None: zero, which the library turns into an empty array; an error
+        // leaves it NULL, and opendirectoryd's PlistFile module counts it anyway when a
+        // password changes.
+        memset(obytes.data(), 0, 8);
+        inband_out = 8;
       } else if (cls == "AppleAPFSContainer" && selector == 9 && inband.size() >= 4 && inband_out >= 2) {
         // volume role (APFS_VOL_ROLE_*, u16) by 0-based volume index, in the volumes' order
         uint32_t idx;

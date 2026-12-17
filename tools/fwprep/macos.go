@@ -2524,6 +2524,16 @@ func prepareMacOSData(root string) error {
 	for name, v := range map[string]map[string]any{
 		"com.apple.universalaccess.plist": {"reduceTransparency": true},
 		"com.apple.Accessibility.plist":   {"EnhancedBackgroundContrastEnabled": 1},
+		// New Finder windows on the home folder: Recents, the default, is a Spotlight query, and
+		// with mds pruned (macDisabledDaemons) it shows its "Loading..." spinner for ever, which
+		// WindowServer animates at 30 frames a second: on a Galaxy Z Fold 3 it took WindowServer
+		// from about 18% of a core to a whole one. Finder restores the windows it had at logout,
+		// so this keeps only a new user's first window off Recents.
+		"com.apple.finder.plist": {
+			"NewWindowTarget":       "PfHm",
+			"NewWindowTargetIsHome": true,
+			"NewWindowTargetPath":   "file:///Users/darwin/",
+		},
 	} {
 		p := filepath.Join(prefsDir, name)
 		if err := writePlistIfMissing(p, v); err != nil {

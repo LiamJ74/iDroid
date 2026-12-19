@@ -537,6 +537,34 @@ func copyTreeIfMissing(src, dst string) error {
 	})
 }
 
+// "Click wallpaper to reveal desktop": a click on the wallpaper slides every window off the
+// bottom of the screen. On a touch screen a tap beside a window does it, and the windows look
+// gone (Safari "opening below the screen"). Off unless the user has chosen (Desktop & Dock).
+// WindowManager writes its plist itself, so the key goes into the one there, at every boot
+// (cfprefsd reads it at login).
+func refreshMacClickToShowDesktop(root string) error {
+	path := filepath.Join(root, "Users/darwin/Library/Preferences/com.apple.WindowManager.plist")
+	const key = "EnableStandardClickToShowDesktop"
+	if raw, err := os.ReadFile(path); err == nil {
+		prefs := map[string]any{}
+		if _, err := plist.Unmarshal(raw, &prefs); err != nil {
+			return err
+		}
+		if _, ok := prefs[key]; ok {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return nil // no user yet
+	}
+	if err := mergePlist(path, map[string]any{key: false}); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
+}
+
 func writePlistIfMissing(path string, v any) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil

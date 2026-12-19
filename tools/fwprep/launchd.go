@@ -974,6 +974,9 @@ func jobCmd(args []string) (result error) {
 		if err := syncMacEthernet(*root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set macOS's Ethernet address: %v\n", err)
 		}
+		if err := refreshMacClickToShowDesktop(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot turn off click to show the desktop: %v\n", err)
+		}
 		if err := preferMacLoginJPEG(*root); err != nil {
 			return err
 		}

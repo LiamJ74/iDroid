@@ -44,4 +44,7 @@ adb install --no-incremental -r build/apk/idroid-liam.apk
 - Tracing: `files/mac/ikernel.args`, one argument a line (`--log`, `trap,missing`, `--only`, `NAME`).
   Empty it when done.
 - Guest user `darwin`, password `darwin`, admin.
+- `adb shell input tap` in trackpad mode clicks where the pointer is, not under the finger. Switch
+  the key bar's pointer chip to the touch screen for a test, and back after (`mac_trackpad` in
+  `shared_prefs/panel.xml`).
 - Symbols: `ipsw dyld a2s work/mac-cache/dyld_shared_cache_arm64e ADDR`.

@@ -15,14 +15,17 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 | kern.bootuuid (AppSSODaemon) | kernel: kern.bootuuid gives the system volume's UUID | mac-bootuuid (#3813) |
 | Finder opens on the home folder (no Recents spinner) | fwprep: open a new macOS user's Finder windows on the home folder | mac-finder-home (#3814) |
 | Desktop widgets draw (Calendar, Weather) | kernel: honor a sandbox's absolute-path file exception for "/" | mac-widgets (#3829) |
+| Soft keyboard keeps typing (served input connection) | app: the soft keyboard types into macOS through whichever connection it is served by | mac-ime-connection (#3844) |
+| Windows stay put on a tap on the wallpaper (Safari "below the screen") | fwprep: macOS's click on the wallpaper no longer slides the windows away | mac-click-wallpaper (#3845) |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do
 
+- Clicks feel slow (reported by the user). Measured on the Fold3 at idle: a click in Finder's sidebar shows its highlight in the first frame that changes and the folder about 0.26 s later; 4.4 GB of guest PSS, 2.9 GB available. Not yet found.
+
 - Control Center's controls (Screenshot, Display, Stage Manager) trap at boot: no CHSIntentReference, siriactionsd is off on macOS (it fails in WFSandboxEnter, #3236).
-- The phone's internal storage and USB drives in Finder: plan: host-folder volumes (to_host/strip_root aliases) for /storage/emulated/0 and /storage/XXXX-XXXX, with All files access.
+- The phone's internal storage and USB drives in Finder. Plan: the app (All files access) writes `files/mac/android-volumes` (name, Android folder); ikernel maps `/Volumes/NAME` to that folder in `path::to_host` and back in `strip_root` and the other host-to-guest sites (bsd_proc `host_to_guest_path`, `volume_dev`), and lists it in `active_mounts`. Not the disk-image table: a DMG's eject deletes its folder. Eject refused. The clipboard agent posts `com.apple.system.kernel.mount` when the list changes.
 - The phone's internal storage as a network drive in Finder.
 - Peripherals, all of them; first USB: storage (keys, hard drives), phones, serial (COM) ports. Then Bluetooth.
 - Camera.
 - Network reachability says offline (upstream issue #210).
-- Safari's window opens mostly below the screen (seen on the Fold3).

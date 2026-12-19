@@ -1,0 +1,26 @@
+# macOS guest: status
+
+Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 888).
+
+## Works
+
+| Feature | Commit (macos-upstream) | PR branch |
+| --- | --- | --- |
+| Clipboard both ways with Android | macOS: one clipboard with Android | mac-clipboard |
+| Microphone (Android's as the Mac's input) | macOS: Android's microphone as the Mac's input | mac-microphone |
+| Restart / Shut Down from the Apple menu | macOS: audit() discards records so Restart reaches launchd | mac-restart |
+| Safari on Armv8.2 hosts (DIT, SB) | isa_compat: DIT and SB in software where the host lacks them | hw-dit-sb |
+| Changing a user's password | kernel: the Secure Enclave's FileVault keys… (+2) | mac-password |
+| Soft keyboard typing | app: a soft keyboard types into macOS as it does on Android | mac-soft-keyboard |
+| kern.bootuuid (AppSSODaemon) | kernel: kern.bootuuid gives the system volume's UUID | mac-bootuuid |
+| Finder opens on the home folder (no Recents spinner) | fwprep: open a new macOS user's Finder windows on the home folder | mac-finder-home |
+| Admin user, DMG mounting | (earlier) | — |
+
+## To do
+
+- Widgets: empty boxes on the desktop; NotificationCenter is respawned again and again.
+- The phone's internal storage as a network drive in Finder.
+- Peripherals (USB, Bluetooth).
+- Camera.
+- Safari's window opens mostly below the screen.
+- Network reachability says offline (upstream issue #210).

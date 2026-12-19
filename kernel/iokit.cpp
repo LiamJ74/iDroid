@@ -52,6 +52,7 @@
 #include "object_list.h"
 #include "path.h"
 #include "proc.h"
+#include "sepfv.h"
 #include "scaler.h"
 #include "shm.h"
 #include "signals.h"
@@ -5730,18 +5731,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else if (cls == "IOHIDResource") {
         out.ret = async ? kIOReturnUnsupported : button_method(*conn, selector, scalars, inband);
         if (out.ret) return true;
-      } else if (cls == "AppleAPFSContainer" && selector == 13) {
-        // APFSVolumeGetUnlockRecordOrHint: a user's FileVault unlock record. The volumes here
-        // are not encrypted and keep none.
-        out.ret = kIOReturnUnsupported;
-        return true;
-      } else if (cls == "AppleAPFSContainer" && selector == 55 && inband_out >= 8) {
-        // APFSVolumeListUUIDsOfUnlockRecords: u64 count of unlock records (then selector 14
-        // reads them). None: zero, which the library turns into an empty array; an error
-        // leaves it NULL, and opendirectoryd's PlistFile module counts it anyway when a
-        // password changes.
-        memset(obytes.data(), 0, 8);
-        inband_out = 8;
+      } else if (cls == "AppleAPFSContainer" &&
+                 sepfv::apfs(selector, inband, obytes.data(), &inband_out, &out.ret)) {
+        // the volumes' unlock records and encryption state (kernel/sepfv.h)
+        if (out.ret) return true;
       } else if (cls == "AppleAPFSContainer" && selector == 9 && inband.size() >= 4 && inband_out >= 2) {
         // volume role (APFS_VOL_ROLE_*, u16) by 0-based volume index, in the volumes' order
         uint32_t idx;
@@ -6059,6 +6052,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           const uint8_t command = static_cast<uint8_t>(inband[kCommand]);
           obytes[kResult] = command == kGetKeyFromIndex ? kKeyIndexRangeError : kKeyNotFound;
         }
+      } else if (cls == "AppleKeyStore" &&
+                 sepfv::aks(selector, scalars, inband, obytes.data(), &inband_out, oscal.data(), scalar_out,
+                            &out.ret)) {
+        // FileVault's keys (kernel/sepfv.h)
+        if (out.ret) return true;
       } else if (cls == "AppleKeyStore" && selector == 7 && scalar_out >= 1) {
         // aks_get_lock_state(handle) -> keybag state bits: locked 1, no passcode set 2,
         // has been unlocked since boot 4. A phone without a passcode: its keybag is open

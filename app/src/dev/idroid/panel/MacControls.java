@@ -768,8 +768,6 @@ final class MacControls extends FrameLayout {
 
     /** Hidden focusable view receiving Android IME text commits and forwarding them to macOS. */
     private final class InputSink extends View {
-        private InputConnection current;
-
         InputSink(Context context) {
             super(context);
             setFocusable(true);
@@ -798,15 +796,12 @@ final class MacControls extends FrameLayout {
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                     | EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
-            return current = new BaseInputConnection(this, composing) {
+            // Only the connection the IME is served by gets its calls: typing is not tied to the
+            // last one made here, which once left the soft keyboard typing nothing into macOS
+            // (its open chip lit, key events still going through).
+            return new BaseInputConnection(this, composing) {
                 private boolean active() {
-                    return current == this && composing == unicode && keyboardOpen;
-                }
-
-                @Override
-                public void closeConnection() {
-                    if (current == this) current = null;
-                    super.closeConnection();
+                    return composing == unicode && keyboardOpen;
                 }
 
                 @Override

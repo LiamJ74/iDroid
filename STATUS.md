@@ -9,7 +9,7 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 | Clipboard both ways with Android | macOS: one clipboard with Android | mac-clipboard (#3810) |
 | Microphone (Android's as the Mac's input) | macOS: Android's microphone as the Mac's input | mac-microphone (#3809) |
 | Restart / Shut Down from the Apple menu | macOS: audit() discards records so Restart reaches launchd | mac-restart (#3807) |
-| Safari on Armv8.2 hosts (DIT, SB) | isa_compat: DIT and SB in software where the host lacks them | hw-dit-sb (#3808) |
+| Safari on Armv8.2 hosts (DIT, SB, FRINTTS for the JS JIT) | isa_compat: DIT and SB… + FRINT{32,64}{Z,X} in software | hw-dit-sb (#3808) |
 | Changing a user's password | kernel: the Secure Enclave's FileVault keys… (+2) | mac-password (#3811) |
 | Soft keyboard typing | app: a soft keyboard types into macOS as it does on Android | mac-soft-keyboard (#3812) |
 | kern.bootuuid (AppSSODaemon) | kernel: kern.bootuuid gives the system volume's UUID | mac-bootuuid (#3813) |
@@ -22,5 +22,5 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 - The phone's internal storage as a network drive in Finder.
 - Peripherals (USB, Bluetooth).
 - Camera.
-- Safari's window opens mostly below the screen.
 - Network reachability says offline (upstream issue #210).
+- Safari's window opens mostly below the screen (seen on the Fold3).

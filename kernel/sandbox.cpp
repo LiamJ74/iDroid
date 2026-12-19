@@ -36,6 +36,8 @@ std::mutex g_ext_mu;
 ExtensionTable g_exts;
 bool g_bypass_entitlement = false;
 bool g_container_manager_entitlement = false;
+// Reads anywhere: the program's temporary-exception.files.absolute-path.read-only is "/".
+bool g_read_anywhere = false;
 char g_exe_path[path::kMax] = {};
 
 bool fill_random_key(uint8_t out[kKeyLen]) {
@@ -92,7 +94,7 @@ bool current_self_container(char* out, size_t cap) {
 bool evaluate_guest_path_denied(const char* guest_path, bool need_write) {
   if (!g_shared || !g_shared->ready) return false;
   const uint32_t euid = proc::cred().euid;
-  if (euid == 0 || g_bypass_entitlement) return false;
+  if (euid == 0 || g_bypass_entitlement || (g_read_anywhere && !need_write)) return false;
   if (!is_potentially_protected_path(guest_path)) return false;
   if (!proc::has_container()) return false;
 
@@ -128,6 +130,7 @@ void on_exec(const char* canonical_exe_path) {
   }
   g_bypass_entitlement = false;
   g_container_manager_entitlement = false;
+  g_read_anywhere = false;
   g_exe_path[0] = '\0';
   if (!canonical_exe_path || !canonical_exe_path[0]) {
     proc::set_sandbox_bypass(false);
@@ -150,6 +153,22 @@ void on_exec(const char* canonical_exe_path) {
                          val, sizeof val))) {
     g_bypass_entitlement = true;
   }
+  // An absolute-path file exception for "/" opens the whole file system to the sandbox, other
+  // apps' containers included: NotificationCenter has both (read-only and read-write) and reads
+  // the widgets' timelines from the extensions' containers (SystemData/com.apple.chrono).
+  // ponytail: only the list's first path is looked at (trap::entitlement), and only "/".
+  if (!g_bypass_entitlement &&
+      trap::entitlement(canonical_exe_path,
+                        "com.apple.security.temporary-exception.files.absolute-path.read-write", val,
+                        sizeof val) &&
+      strcmp(val, "/") == 0) {
+    g_bypass_entitlement = true;
+  }
+  g_read_anywhere =
+      trap::entitlement(canonical_exe_path,
+                        "com.apple.security.temporary-exception.files.absolute-path.read-only", val,
+                        sizeof val) &&
+      strcmp(val, "/") == 0;
   proc::set_sandbox_bypass(g_bypass_entitlement);
 }
 

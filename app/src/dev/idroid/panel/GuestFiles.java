@@ -49,6 +49,7 @@ final class GuestFiles {
     static void install(Context c, File root, boolean enableCamera, boolean enableSileo, boolean islandFill) {
         Device device = Device.current(c);
         if (device == Device.MAC) {
+            MicLink.prepare(c, root.getParentFile());
             copyCached(c, "assets/audio-mac/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
             copyCached(c, "assets/daemons-mac/", new File(root, "usr/libexec"));
             daemonJobs(c, root, false, null);

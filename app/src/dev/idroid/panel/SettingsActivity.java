@@ -173,7 +173,7 @@ public final class SettingsActivity extends Activity {
         }
         if (rebuildIcons != null && rebuildIcons.isChecked() != panelPrefs.getBoolean(
                 IconCache.REBUILD + Device.current(this).model, false)) render();
-        if (resumedOnce && page == Page.HARDWARE && Device.current(this) == Device.PHONE
+        if (resumedOnce && page == Page.HARDWARE && MicLink.supported(Device.current(this))
                 && micEnabled != MicLink.enabled(this)) render();
         // The preference listener is unregistered on stop: a routing changed from the panel
         // while this task was away is not replayed, so re-read it here.
@@ -565,7 +565,7 @@ public final class SettingsActivity extends Activity {
         switch (p) {
             case CONTROLS: return current.ios() || current == Device.MAC;
             case APPS: return current.ios() || current == Device.MAC;
-            case HARDWARE: return current.ios() || Build.VERSION.SDK_INT >= 37;
+            case HARDWARE: return current.ios() || current == Device.MAC || Build.VERSION.SDK_INT >= 37;
             case MAC_DESKTOP: return current == Device.MAC;
             default: return true;
         }
@@ -1229,11 +1229,13 @@ public final class SettingsActivity extends Activity {
                             "wide angle lens ultrawide 广角 超广角 镜头", Page.HARDWARE,
                             R.drawable.ic_ui_home_hardware, blue);
                 }
-                indexSetting(R.string.mic_input,
-                        "microphone audio input 麦克风 录音 语音", Page.HARDWARE,
-                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.settings_audio_effects,
                         "audio effects sound equalizer 音效 声音 均衡器", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
+            }
+            if (MicLink.supported(current)) {
+                indexSetting(R.string.mic_input,
+                        "microphone audio input 麦克风 录音 语音", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
             }
             if (ios) {
@@ -1793,33 +1795,38 @@ public final class SettingsActivity extends Activity {
         title.setText(R.string.settings_cat_hardware);
         Device current = Device.current(this);
         LinearLayout g;
-        if (current == Device.PHONE) {
+        if (MicLink.supported(current)) {
             g = group(null);
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
-            ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
-                    prefs.getBoolean(CameraLink.ENABLED, true),
-                    (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
-            if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
-                ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
-                        prefs.getBoolean(CameraLink.PREFER_WIDE, false),
-                        (button, checked) -> prefs.edit().putBoolean(CameraLink.PREFER_WIDE, checked).apply());
+            if (current == Device.PHONE) {
+                ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
+                        prefs.getBoolean(CameraLink.ENABLED, true),
+                        (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+                if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
+                    ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
+                            prefs.getBoolean(CameraLink.PREFER_WIDE, false),
+                            (button, checked) -> prefs.edit().putBoolean(CameraLink.PREFER_WIDE, checked).apply());
+            }
             boolean optedIn = MicLink.optedIn(this);
             micEnabled = MicLink.enabled(this);
             ui.switchRow(g, getString(R.string.mic_input),
-                    getString(!optedIn ? R.string.mic_disabled :
-                            micEnabled ? R.string.mic_enabled : R.string.mic_revoked), optedIn,
+                    !optedIn ? getString(R.string.mic_disabled, current.system) :
+                            micEnabled ? getString(R.string.mic_enabled, current.system) : getString(R.string.mic_revoked),
+                    optedIn,
                     (button, checked) -> {
                         MicLink.toggle(this, checked);
                         button.post(this::render);
                     });
-            boolean on = prefs.getBoolean(MainActivity.AUDIO_EFFECTS, false);
-            ui.switchRow(g, getString(R.string.settings_audio_effects),
-                    getString(on ? R.string.settings_audio_effects_on
-                            : R.string.settings_audio_effects_off), on,
-                    (button, checked) -> {
-                        prefs.edit().putBoolean(MainActivity.AUDIO_EFFECTS, checked).apply();
-                        button.post(this::render);
-                    });
+            if (current == Device.PHONE) {
+                boolean on = prefs.getBoolean(MainActivity.AUDIO_EFFECTS, false);
+                ui.switchRow(g, getString(R.string.settings_audio_effects),
+                        getString(on ? R.string.settings_audio_effects_on
+                                : R.string.settings_audio_effects_off), on,
+                        (button, checked) -> {
+                            prefs.edit().putBoolean(MainActivity.AUDIO_EFFECTS, checked).apply();
+                            button.post(this::render);
+                        });
+            }
         }
         if (Device.current(this).ios()) {
             LinearLayout priv = group(null);

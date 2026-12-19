@@ -14,13 +14,15 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 | Soft keyboard typing | app: a soft keyboard types into macOS as it does on Android | mac-soft-keyboard (#3812) |
 | kern.bootuuid (AppSSODaemon) | kernel: kern.bootuuid gives the system volume's UUID | mac-bootuuid (#3813) |
 | Finder opens on the home folder (no Recents spinner) | fwprep: open a new macOS user's Finder windows on the home folder | mac-finder-home (#3814) |
+| Desktop widgets draw (Calendar, Weather) | kernel: honor a sandbox's absolute-path file exception for "/" | mac-widgets |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do
 
-- Widgets: empty boxes on the desktop; NotificationCenter is respawned again and again.
+- Control Center's controls (Screenshot, Display, Stage Manager) trap at boot: no CHSIntentReference, siriactionsd is off on macOS (it fails in WFSandboxEnter, #3236).
+- The phone's internal storage and USB drives in Finder: plan: host-folder volumes (to_host/strip_root aliases) for /storage/emulated/0 and /storage/XXXX-XXXX, with All files access.
 - The phone's internal storage as a network drive in Finder.
-- Peripherals (USB, Bluetooth).
+- Peripherals, all of them; first USB: storage (keys, hard drives), phones, serial (COM) ports. Then Bluetooth.
 - Camera.
 - Network reachability says offline (upstream issue #210).
 - Safari's window opens mostly below the screen (seen on the Fold3).

@@ -47,6 +47,8 @@ add_executable(ikernel
   kernel/bsd_misc.cpp
   kernel/fileport.cpp
   kernel/codesign.cpp
+  kernel/crypto.cpp
+  kernel/sepfv.cpp
   kernel/mach.cpp
   kernel/mig.cpp
   kernel/ipc.cpp

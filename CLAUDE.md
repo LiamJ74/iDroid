@@ -10,6 +10,13 @@ is done.
 - Before each feature: `git fetch upstream --tags --force`. If upstream moved:
   `git rebase upstream/main macos-upstream && git branch -f main macos-upstream`, rebase the PR
   branches too, and take the latest release APK as the GPU base (`work/apk-base/beta/iDroid-beta.apk`).
+- Our features win over upstream's. After a rebase, nothing of ours may be lost:
+  - `git range-diff OLD_BASE..OLD_TIP upstream/main..macos-upstream` must keep every commit;
+  - a commit only adapted to upstream is fine; a dropped one is not.
+  - When upstream does the same thing its own way, keep ours unless upstream's is measured
+    equal or better on the Fold3. Record the call in STATUS.md.
+  - Before installing, re-check on the Fold3: login, clipboard both ways, microphone, Safari,
+    Restart.
 - Each fix: a commit on macos-upstream (signed off, `Co-Authored-By` trailer), `main` moved to it,
   and its own branch from `upstream/main` (cherry-pick) for a PR to tiann/iDroid from
   LiamJ74/iDroid. Fill `.github/PULL_REQUEST_TEMPLATE.md`, no @-mention. CLAUDE.md and STATUS.md

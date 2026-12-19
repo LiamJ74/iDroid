@@ -14,7 +14,7 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 | Soft keyboard typing | app: a soft keyboard types into macOS as it does on Android | mac-soft-keyboard (#3812) |
 | kern.bootuuid (AppSSODaemon) | kernel: kern.bootuuid gives the system volume's UUID | mac-bootuuid (#3813) |
 | Finder opens on the home folder (no Recents spinner) | fwprep: open a new macOS user's Finder windows on the home folder | mac-finder-home (#3814) |
-| Desktop widgets draw (Calendar, Weather) | kernel: honor a sandbox's absolute-path file exception for "/" | mac-widgets |
+| Desktop widgets draw (Calendar, Weather) | kernel: honor a sandbox's absolute-path file exception for "/" | mac-widgets (#3829) |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do

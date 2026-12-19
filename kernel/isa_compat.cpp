@@ -26,7 +26,7 @@
 namespace idroid::isa_compat {
 namespace {
 
-bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3;
+bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3, g_dit, g_sb;
 std::atomic<bool> g_cntpct{false};
 bool g_pacga_stubs = true;
 bool g_soft_pacga = false;
@@ -291,13 +291,15 @@ void init() {
   g_generic_pac = !(hwcap & HWCAP_PACG);
   g_rcpc = !(hwcap & HWCAP_LRCPC);
   g_sha3 = !(hwcap & HWCAP_SHA3);
+  g_dit = !(hwcap & HWCAP_DIT);
+  g_sb = !(hwcap & HWCAP_SB);
   // (also where the processor has PACGA: the shared cache may ask for it all the same, see emulate())
   if (getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
     fatal("cannot initialize software PACGA key");
-  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3)
-    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
+  if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3 || g_dit || g_sb)
+    ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
          g_address_pac ? " address PAuth" : "", g_generic_pac ? " PACGA" : "",
-         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "");
+         g_rcpc ? " RCpc" : "", g_sha3 ? " SHA3" : "", g_dit ? " DIT" : "", g_sb ? " SB" : "");
 }
 
 // The host lets a guest read these counters only where its kernel enables them at EL0 (CNTKCTL_EL1),
@@ -367,6 +369,22 @@ bool emulate(ucontext_t* uc) {
   }
   // Another thread may have rewritten a shared-cache PACGA or SoftPacga UDF to its stub after this thread trapped.
   if (pacga_stubs() && loader::is_pacga_branch(m.pc, insn)) return true;
+  // DIT (Armv8.4) only bounds the timing of data-processing instructions, not their results:
+  // corecrypto's timingsafe_enable_if_supported and _restore set and clear it around every digest,
+  // without asking first, as every Apple Silicon core has it. Without it, DIT reads as clear and a
+  // write does nothing. SB, which follows the write, is an ISB's stronger cousin; the return from
+  // this signal is a context synchronization already.
+  if (g_dit && (op == 0xd53b42a0u ||                 // mrs xN, DIT
+                op == 0xd51b42a0u ||                 // msr DIT, xN
+                (insn & 0xfffff0ffu) == 0xd503405fu)) {  // msr DIT, #imm
+    if (op == 0xd53b42a0u && (insn & 31) != 31) m.regs[insn & 31] = 0;
+    m.pc += 4;
+    return true;
+  }
+  if (g_sb && insn == 0xd50330ffu) {  // sb
+    m.pc += 4;
+    return true;
+  }
   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
   if (plain_forms::plain_form(insn, lacks()) && rewrite_page(m.pc)) return true;
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)

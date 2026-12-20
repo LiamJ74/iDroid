@@ -56,9 +56,13 @@ final class MacApps {
     /** The volume's name in Finder: the phone's name as Android shows it. */
     static String phoneStorageName(Context c) {
         String name = Settings.Global.getString(c.getContentResolver(), "device_name");
-        if (name == null || name.trim().isEmpty()) name = Build.MODEL;
-        name = name.replace('/', '-').replace('=', '-').trim();
-        return name.isEmpty() || name.startsWith(".") ? "Android" : name;
+        return volumeName(name == null || name.trim().isEmpty() ? Build.MODEL : name, "Android");
+    }
+
+    /** A name Finder can show and a Terminal user can type: no '/', '=' or no-break spaces. */
+    static String volumeName(String name, String fallback) {
+        name = name == null ? "" : name.replaceAll("\\p{Zs}", " ").replace('/', '-').replace('=', '-').trim();
+        return name.isEmpty() || name.startsWith(".") ? fallback : name;
     }
 
     /** ikernel's --host-volume for the phone's shared storage, when the app may read it all. */
@@ -66,6 +70,17 @@ final class MacApps {
         if (!phoneStorage()) return;
         cmd.add("--host-volume");
         cmd.add(phoneStorageName(c) + "=" + Environment.getExternalStorageDirectory().getPath());
+        // USB drives and SD cards mounted now; ponytail: read at boot only, hot-plug needs a kernel mount notice.
+        android.os.storage.StorageManager sm = c.getSystemService(android.os.storage.StorageManager.class);
+        int n = 1;
+        for (android.os.storage.StorageVolume v : sm.getStorageVolumes()) {
+            File dir = v.getDirectory();
+            if (n >= 4 || v.isPrimary() || dir == null
+                    || !Environment.MEDIA_MOUNTED.equals(v.getState())) continue;
+            cmd.add("--host-volume");
+            cmd.add(volumeName(v.getDescription(c), dir.getName()) + "=" + dir.getPath());
+            n++;
+        }
     }
 
     /** Android's All files access page for this app: allowed there, or taken back. */

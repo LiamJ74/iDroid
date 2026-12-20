@@ -188,6 +188,8 @@ bool add_host_volume(const char* name, const char* host_dir) {
   if (g_host_volume_count >= kMaxHostVolumes || !name[0] || strchr(name, '/') || host_dir[0] != '/' ||
       strlen(name) >= sizeof HostVolume::name)
     return false;
+  for (int i = 0; i < g_host_volume_count; ++i)
+    if (!strcmp(g_host_volumes[i].name, name)) return false;
   HostVolume& v = g_host_volumes[g_host_volume_count];
   char abs[kMax];
   const char* d = realpath(host_dir, abs) ? abs : host_dir;

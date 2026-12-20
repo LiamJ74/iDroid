@@ -3,9 +3,13 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
@@ -16,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Settings actions for the Mac's Downloads folder. Extraction never starts an app. */
@@ -41,6 +46,37 @@ final class MacApps {
             }
         }
         message(a, R.string.files_mac_downloads, a.getString(R.string.mac_downloads_help));
+    }
+
+    /** Whether the phone's shared storage shows in Finder: All files access, Android 11 and later. */
+    static boolean phoneStorage() {
+        return Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager();
+    }
+
+    /** The volume's name in Finder: the phone's name as Android shows it. */
+    static String phoneStorageName(Context c) {
+        String name = Settings.Global.getString(c.getContentResolver(), "device_name");
+        if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+        name = name.replace('/', '-').replace('=', '-').trim();
+        return name.isEmpty() || name.startsWith(".") ? "Android" : name;
+    }
+
+    /** ikernel's --host-volume for the phone's shared storage, when the app may read it all. */
+    static void bootArguments(Context c, List<String> cmd) {
+        if (!phoneStorage()) return;
+        cmd.add("--host-volume");
+        cmd.add(phoneStorageName(c) + "=" + Environment.getExternalStorageDirectory().getPath());
+    }
+
+    /** Android's All files access page for this app: allowed there, or taken back. */
+    static void choosePhoneStorage(Activity a) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            a.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + a.getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            a.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        }
     }
 
     static String[] images(File downloads) {

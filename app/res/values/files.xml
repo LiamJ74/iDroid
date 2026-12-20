@@ -6,6 +6,9 @@
     <string name="files_mac_downloads_summary">The Downloads folder in Finder</string>
     <string name="mac_downloads_detail">Open Downloads in Android Files to move files between Android and Finder</string>
     <string name="mac_downloads_help">After setting up macOS, open the location list in Android Files and choose Mac Downloads.</string>
+    <string name="mac_phone_storage">Phone storage in Finder</string>
+    <string name="mac_phone_storage_off">Allow All files access to see this phone\'s storage as a drive in Finder</string>
+    <string name="mac_phone_storage_on">In Finder as “%1$s”. Tap to take the access back.</string>
     <string name="mac_dmg">Extract apps from a DMG</string>
     <string name="mac_dmg_detail">Choose a disk image in Mac Downloads. Apps go into a new folder beside the image.</string>
     <string name="mac_dmg_pick">Choose an image to extract. Apps will stay in Downloads until you move or open them in Finder.</string>

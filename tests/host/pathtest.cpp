@@ -448,6 +448,32 @@ int main() {
     }
   }
 
+  // A host folder's volume (--host-volume): /Volumes/NAME is the folder, and back.
+  {
+    at("/other", p);  // stands in for the host's folder
+    char hv[path::kMax], host[path::kMax], g[path::kMax];
+    snprintf(hv, sizeof hv, "%s", p);
+    bool ok = !path::add_host_volume("a/b", hv) && !path::add_host_volume("", hv) &&
+              !path::add_host_volume("X", "relative") && path::add_host_volume("Phone X", hv);
+    snprintf(want, sizeof want, "%s/f", hv);
+    ok = ok && path::resolve("/Volumes/Phone X/f", true, host) == 0 && strcmp(host, want) == 0;
+    ok = ok && path::resolve("/Volumes/Phone X", true, host) == 0 && strcmp(host, hv) == 0;
+    // Another name that starts the same is not the volume.
+    snprintf(want, sizeof want, "%s/Volumes/Phone XY", root);
+    ok = ok && path::resolve("/Volumes/Phone XY", true, host) == 0 && strcmp(host, want) == 0;
+    snprintf(want, sizeof want, "%s/sub/f", hv);
+    ok = ok && path::strip_root(want, g) && strcmp(g, "/Volumes/Phone X/sub/f") == 0;
+    ok = ok && path::strip_root(hv, g) && strcmp(g, "/Volumes/Phone X") == 0;
+    snprintf(want, sizeof want, "%sY", hv);  // a sibling of the folder is not in it
+    ok = ok && !path::host_volume_to_guest(want, nullptr);
+    if (!ok) {
+      fprintf(stderr, "FAIL host volume mapping\n");
+      ++failures;
+    } else {
+      printf("ok host volume mapping\n");
+    }
+  }
+
   // Clean up.
   at("/dir/file", p); unlink(p);
   at("/dir/sub", p); rmdir(p);

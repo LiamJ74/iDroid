@@ -94,8 +94,22 @@ void set_root(const char* host_root);
 const char* root();
 size_t root_len();
 
-// Strips root() from host_path when host_path is root() itself or a descendant under root()/.
+// Host folders shown as volumes at /Volumes/NAME (--host-volume NAME=DIR, the phone's shared
+// storage): a guest path under the mount point names the host folder's files, and back.
+constexpr int kMaxHostVolumes = 4;
+// False when the table is full, NAME is empty or holds a '/', or DIR is not absolute.
+bool add_host_volume(const char* name, const char* host_dir);
+int host_volume_count();
+const char* host_volume_name(int i);
+// The host file under a host volume's folder as its guest path (/Volumes/NAME/...); with no
+// guest_out, only whether it is under one.
+bool host_volume_to_guest(const char* host_path, char* guest_out);
+
+// Strips root() from host_path when host_path is root() itself or a descendant under root()/,
+// or gives a host volume's file its guest path.
 inline bool strip_root(const char* host_path, char* guest_out) {
+  if (host_path && host_path[0] == '/' && host_volume_count() && host_volume_to_guest(host_path, guest_out))
+    return true;
   const size_t rl = root_len();
   if (!rl || !host_path || strncmp(host_path, root(), rl) != 0) return false;
   if (rl == 1 && root()[0] == '/') {

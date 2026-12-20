@@ -548,6 +548,8 @@ const char* g_fwprep = nullptr;
 [[gnu::noinline]] int detach(const char* on, bool force) {
   char host[path::kMax];
   if (path::resolve(on, false, host) != 0) return d::EINVAL_;
+  // A host folder's volume (--host-volume) stays: it is no image's, and its folder is the host's.
+  if (char g[path::kMax]; path::host_volume_to_guest(host, g)) return d::EBUSY_;
   // All under the list's lock (lock_list): what is mounted at `on`, whether it is busy, its
   // leaving its mount point and the mount table, and the list changed to match. No attach
   // takes the mount point in the middle, and nothing opened while this waited for the lock

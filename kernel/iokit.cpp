@@ -1510,8 +1510,10 @@ void load() {
   configure_platform();
   size_disk();
   add_virtual_services();
-  // The iOS passcode model has no macOS prelogin context for SecurityAgent.
-  if (!identity::mac()) add_credential_manager();
+  // On macOS too: Settings' padlock asks coreauthd, which needs the service to check an
+  // administrator's password (kernel/acm.cpp). SecurityAgent's prelogin variables are
+  // answered absent (acm.h), so login does not wait on them.
+  add_credential_manager();
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
   add_devices(kUsageKeyboard, g_keyboards, &Node::keyboard);
@@ -6613,7 +6615,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         // The command's id only: what follows it can carry a credential.
         ILOG(kMissing, "ACM command %#x, selector %u: %zu bytes in, %u out",
              inband.size() > 4 ? static_cast<uint8_t>(inband[4]) : 0, selector, inband.size(), inband_out);
-        if (selector == 2 && scalar_out >= 1) {
+        size_t held = acm::kUnhandled;
+        if (selector == 0 && inband.size() >= 8 && !memcmp(inband.data(), "DRCS", 4)) {
+          obytes.assign(inband_out, 0);
+          held = acm::request(reinterpret_cast<const uint8_t*>(inband.data()), inband.size(),
+                              obytes.data(), inband_out);
+        }
+        if (held != acm::kUnhandled) {
+          // A context's credential (kernel/acm.cpp): made, given a passphrase, checked.
+          inband_out = static_cast<uint32_t>(held);
+        } else if (selector == 2 && scalar_out >= 1) {
           // The library's read of the kext's log level (updateLogLevelFromKext): 0.
           oscal[0] = 0;
         } else if (selector == 0 && inband.size() >= 8 && !memcmp(inband.data(), "DRCS", 4) &&
@@ -6682,6 +6693,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
                 out.ret = kIOReturnUnsupported;
                 return true;
               }
+              if (identity::mac()) {
+                // Not satisfied yet, with no requirement named: coreauthd then asks for the
+                // user's password, which acm.cpp checks. The passcode requirement below
+                // would turn it to a passcode a Mac never has, and the padlock never opens.
+                obytes.assign(inband_out, 0);
+                break;
+              }
               if (inband_out < sizeof acm::kUnsatisfiedPasscode) { out.ret = kIOReturnNoSpace; return true; }
               inband_out = sizeof acm::kUnsatisfiedPasscode;
               obytes.assign(inband_out, 0);
@@ -6725,6 +6743,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               break;
             }
             default:
+              if (identity::mac()) {
+                // The kext answers the commands a Mac's coreauthd sends around a password
+                // (0x16 and others not read back) with success and nothing to read.
+                obytes.assign(inband_out, 0);
+                break;
+              }
               out.ret = kIOReturnUnsupported;
               return true;
           }

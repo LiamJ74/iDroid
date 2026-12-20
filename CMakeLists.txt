@@ -48,6 +48,7 @@ add_executable(ikernel
   kernel/fileport.cpp
   kernel/codesign.cpp
   kernel/crypto.cpp
+  kernel/acm.cpp
   kernel/sepfv.cpp
   kernel/mach.cpp
   kernel/mig.cpp

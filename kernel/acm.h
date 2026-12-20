@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace idroid::acm {
 
@@ -188,5 +189,26 @@ inline bool sep_control(const void* request, size_t size, uint32_t& length) {
   }
   return true;
 }
+
+// The credential side (kernel/acm.cpp): contexts that hold a passphrase coreauthd gives,
+// checked against the local administrators, so Settings' padlock and other
+// DeviceOwnerAuthentication prompts take an administrator's password.
+
+// What request returns for a command it leaves to iokit.cpp's answers above.
+constexpr size_t kUnhandled = ~size_t{0};
+
+// One call of the user client's selector 0: 'DRCS', u8 command, 2 bytes, u8 2, then the
+// command's payload. out (out_len bytes) takes the answer; returns its length, or kUnhandled.
+size_t request(const uint8_t* in, size_t in_len, uint8_t* out, size_t out_len);
+
+// A passphrase as the client sends it (u8 2, a 16-byte IV, the AES-256-GCM ciphertext,
+// the 16-byte tag), under the key HKDF-SHA-256 makes from the context's seed (salt: its
+// token; info: "acm_transport"). False when it is not one or does not open.
+bool open_passphrase(const uint8_t seed[32], const uint8_t token[16], const uint8_t* blob,
+                     size_t len, std::string* password);
+
+// Whether password matches an OpenDirectory user record (a binary plist) by its
+// SALTED-SHA512-PBKDF2 ShadowHashData.
+bool user_password_matches(const uint8_t* plist, size_t len, const std::string& password);
 
 }  // namespace idroid::acm

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/hex"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"testing"
@@ -381,5 +383,25 @@ func TestPruneMacSystemLibraryTreeStateMalformed(t *testing.T) {
 		nil,
 	} {
 		pruneMacSystemLibraryTreeState(doc) // must not panic
+	}
+}
+
+func TestMacLaunchJobLost(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "System/Library/LaunchAgents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.plist"), []byte("<?xml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if macLaunchJobLost(root) {
+		t.Fatal("an intact job file counts as lost")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.plist"), make([]byte, 530), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if !macLaunchJobLost(root) {
+		t.Fatal("a zero-filled job file is not seen")
 	}
 }

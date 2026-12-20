@@ -18,10 +18,12 @@ Updated 2026-12-20, on upstream main 60710777. Tested on a Galaxy Z Fold3 (Snapd
 | Soft keyboard keeps typing (served input connection) | app: the soft keyboard types into macOS through whichever connection it is served by | mac-ime-connection (#3844) |
 | Windows stay put on a tap on the wallpaper (Safari "below the screen") | fwprep: macOS's click on the wallpaper no longer slides the windows away | mac-click-wallpaper (#3845) |
 | Mac boots again after the phone restarted mid-setup (launch job files left zero-filled) | fwprep: flush macOS's launch job files, and make lost ones again | mac-launch-jobs-sync (#3984) |
+| Settings' padlock takes darwin's password (Apple Credential Manager on macOS) | kernel: Settings' padlock takes an administrator's password on macOS | mac-admin-padlock (#3998, on #3811) |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do
 
+- Right after login, about 25 widget extensions start at once (Podcasts, Home, Find My, Photos, Stocks, Weather...), each near a full core, with AvatarPickerMemoji and geod, for over a minute: measured on the Fold7 while the user browsed menus. Aerial wallpapers decode video (WallpaperAerial ~57 %); darwin's is a still Goa Beaches frame now. Android swap held 1.4 GB of the guest on the Fold7.
 - Clicks feel slow (reported by the user). Measured on the Fold3 at idle: a click in Finder's sidebar shows its highlight in the first frame that changes and the folder about 0.26 s later; 4.4 GB of guest PSS, 2.9 GB available. Not yet found.
 
 - Control Center's controls (Screenshot, Display, Stage Manager) trap at boot: no CHSIntentReference, siriactionsd is off on macOS (it fails in WFSandboxEnter, #3236).

@@ -1,6 +1,6 @@
 # macOS guest: status
 
-Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 888).
+Updated 2026-12-20, on upstream main 60710777. Tested on a Galaxy Z Fold3 (Snapdragon 888).
 
 ## Works
 
@@ -17,6 +17,7 @@ Updated 2026-12-19, on upstream v0.11.0. Tested on a Galaxy Z Fold3 (Snapdragon 
 | Desktop widgets draw (Calendar, Weather) | kernel: honor a sandbox's absolute-path file exception for "/" | mac-widgets (#3829) |
 | Soft keyboard keeps typing (served input connection) | app: the soft keyboard types into macOS through whichever connection it is served by | mac-ime-connection (#3844) |
 | Windows stay put on a tap on the wallpaper (Safari "below the screen") | fwprep: macOS's click on the wallpaper no longer slides the windows away | mac-click-wallpaper (#3845) |
+| Mac boots again after the phone restarted mid-setup (launch job files left zero-filled) | fwprep: flush macOS's launch job files, and make lost ones again | mac-launch-jobs-sync (#3984) |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do

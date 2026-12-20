@@ -20,11 +20,13 @@ Updated 2026-12-20, on upstream main 60710777. Tested on a Galaxy Z Fold3 (Snapd
 | Mac boots again after the phone restarted mid-setup (launch job files left zero-filled) | fwprep: flush macOS's launch job files, and make lost ones again | mac-launch-jobs-sync (#3984) |
 | Settings' padlock takes darwin's password (Apple Credential Manager on macOS) | kernel: Settings' padlock takes an administrator's password on macOS | mac-admin-padlock (#3998, on #3811) |
 | Control Center controls no longer crash at login (siriactionsd runs; its sandbox profile vault refused once sandboxed) | macos: refuse the sandbox profile vault once sandboxed, run siriactionsd | mac-siriactions-sandbox (#4020) |
+| Settings panes and wallpaper providers no longer shed at 11 % free memory (Mac: interactive extensions only at the severe level) | kernel: on a Mac, keep interactive extensions until the severe memory level | mac-jetsam-interactive (#4027) |
 | Admin user, DMG mounting | (earlier) | — |
 
 ## To do
 
 - Right after login, about 25 widget extensions start at once (Podcasts, Home, Find My, Photos, Stocks, Weather...), each near a full core, with AvatarPickerMemoji and geod, for over a minute: measured on the Fold7 while the user browsed menus. Aerial wallpapers decode video (WallpaperAerial ~57 %); darwin's is a still Goa Beaches frame now. Android swap held 1.4 GB of the guest on the Fold7. Not seen in 90 s after login on the Fold3, whose widget state is older (relevance cache 53 vs 4): likely a young setup re-discovering widgets; recheck the Fold7 after a few boots. The 9 control crashes per boot it also had are fixed (#4020).
+- System Settings reopened at login (window restoration) can stay on a spinner for its pane: seen on the Fold3 with Settings left on Général; quitting and reopening it from the Dock shows Général in about 3 s, and Moniteurs opens in 1.1 s. Not yet found.
 - Clicks feel slow (reported by the user). Measured on the Fold3 at idle: a click in Finder's sidebar shows its highlight in the first frame that changes and the folder about 0.26 s later; 4.4 GB of guest PSS, 2.9 GB available. Not yet found.
 
 - The phone's internal storage and USB drives in Finder. Plan: the app (All files access) writes `files/mac/android-volumes` (name, Android folder); ikernel maps `/Volumes/NAME` to that folder in `path::to_host` and back in `strip_root` and the other host-to-guest sites (bsd_proc `host_to_guest_path`, `volume_dev`), and lists it in `active_mounts`. Not the disk-image table: a DMG's eject deletes its folder. Eject refused. The clipboard agent posts `com.apple.system.kernel.mount` when the list changes.

@@ -454,7 +454,8 @@ int main() {
     char hv[path::kMax], host[path::kMax], g[path::kMax];
     snprintf(hv, sizeof hv, "%s", p);
     bool ok = !path::add_host_volume("a/b", hv) && !path::add_host_volume("", hv) &&
-              !path::add_host_volume("X", "relative") && path::add_host_volume("Phone X", hv);
+              !path::add_host_volume("X", "relative") && path::add_host_volume("Phone X", hv) &&
+              !path::add_host_volume("Phone X", hv);
     snprintf(want, sizeof want, "%s/f", hv);
     ok = ok && path::resolve("/Volumes/Phone X/f", true, host) == 0 && strcmp(host, want) == 0;
     ok = ok && path::resolve("/Volumes/Phone X", true, host) == 0 && strcmp(host, hv) == 0;

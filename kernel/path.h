@@ -96,11 +96,20 @@ size_t root_len();
 
 // Host folders shown as volumes at /Volumes/NAME (--host-volume NAME=DIR, the phone's shared
 // storage): a guest path under the mount point names the host folder's files, and back.
-constexpr int kMaxHostVolumes = 4;
-// False when the table is full, NAME is empty or holds a '/', or DIR is not absolute.
-bool add_host_volume(const char* name, const char* host_dir);
+// A slot keeps its name: a drive plugged in again under the same name takes its old slot back.
+constexpr int kMaxHostVolumes = 8;
+// The volume's slot, or -1 when the table is full, the name is mounted already or is empty or
+// holds a '/', or DIR is not absolute.
+int add_host_volume(const char* name, const char* host_dir);
+// Unmounted (the drive was taken out): the slot it was, or -1 when no such volume is mounted.
+int remove_host_volume(const char* name);
+// Into mem (host_volumes_size() bytes of shared memory), before the first fork.
+void share_host_volumes(void* mem);
+size_t host_volumes_size();
+// Slots 0..count-1, mounted or not (host_volume_live).
 int host_volume_count();
 const char* host_volume_name(int i);
+bool host_volume_live(int i);
 // The host file under a host volume's folder as its guest path (/Volumes/NAME/...); with no
 // guest_out, only whether it is under one.
 bool host_volume_to_guest(const char* host_path, char* guest_out);

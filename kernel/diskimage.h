@@ -153,4 +153,12 @@ bool root_exec(const char* path, char* const* argv);
 // At boot, before the first process: the volumes an earlier boot attached are removed.
 void boot();
 
+// The host's folders shown as volumes (path::add_host_volume): mounted in /Volumes, and the
+// table shared, at the Mac's boot before the first fork. Then the app's list (host-volumes beside
+// the root, "NAME=DIR" lines: the drives Android has mounted) is followed: sync_host_volumes,
+// from any process that lists the mounts, mounts a drive plugged in and unmounts one taken out.
+// Those given on the command line stay.
+void init_host_volumes();
+void sync_host_volumes();
+
 }  // namespace idroid::diskimage

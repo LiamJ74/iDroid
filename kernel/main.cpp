@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
   for (const char* hv : host_volumes) {
     std::string spec(hv);
     const size_t eq = spec.find('=');
-    if (eq == std::string::npos || !path::add_host_volume(spec.substr(0, eq).c_str(), spec.c_str() + eq + 1))
+    if (eq == std::string::npos || path::add_host_volume(spec.substr(0, eq).c_str(), spec.c_str() + eq + 1) < 0)
       logf("ikernel: --host-volume %s: not taken", hv);
   }
   if (bluetooth::socket_path) {
@@ -364,24 +364,7 @@ int main(int argc, char** argv) {
   // (not a --scratch run or a single program beside a running guest, whose volumes they are).
   if (identity::mac() && !scratch && !strcmp(program, "/sbin/launchd")) {
     diskimage::boot();
-    // The host's folders given as volumes: mounted in /Volumes from the start, writable, the
-    // host's file system's free space (no image size), browsable, ownership ignored as on a
-    // removable drive (MNT_IGNORE_OWNERSHIP): their files are the host's, not the guest users'.
-    // /Volumes (made by the first attach otherwise) and an empty folder per volume in it: what
-    // a listing of /Volumes shows. The mount point itself is the host's folder (path::to_host).
-    const std::string volumes = std::string(path::root()) + "/Volumes";
-    if (path::host_volume_count() && mkdir(volumes.c_str(), 0755) == 0) darwin::set_guest_mode(volumes.c_str(), -1, 0755);
-    for (int v = 0; v < path::host_volume_count(); ++v) {
-      const char* name = path::host_volume_name(v);
-      const std::string place = volumes + "/" + name;
-      if (mkdir(place.c_str(), 0755) == 0) darwin::set_guest_mode(place.c_str(), -1, 0755);
-      // f_mntfromname: short, with no space (Finder reads it into 32 bytes, "bsd_name_len (32) too
-      // short", and then refuses to open the volume: "unable to validate volume").
-      std::string on = std::string("/Volumes/") + name, from = "idroid-host:" + std::to_string(v);
-      if (trap::add_volume(on.c_str(), from.c_str(), name, 0x8 | 0x10 | 0x1000 | 0x8000 | 0x200000, "", 0, 0, 0, 0,
-                           false, nullptr) < 0)
-        logf("ikernel: host volume %s: not mounted", on.c_str());
-    }
+    diskimage::init_host_volumes();
   }
   trap::init_boot_session_uuid();  // before the first fork: single boot-wide kern.bootsessionuuid
   iokit::init_panel_power();

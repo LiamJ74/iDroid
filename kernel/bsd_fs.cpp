@@ -2424,6 +2424,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_getfsstat64: {
+      diskimage::sync_host_volumes();  // a drive plugged in or taken out meanwhile
       int n_mounts = 0;
       const Mount* ms = active_mounts(&n_mounts);
       if (!a[0]) { *out = Sys::ok(static_cast<uint64_t>(n_mounts)); return true; }

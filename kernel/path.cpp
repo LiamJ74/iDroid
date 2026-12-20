@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
+#include <new>
 #include <string>
 #include <string_view>
 #include <sys/file.h>
@@ -48,18 +49,27 @@ void pop(char* p, size_t* len) {
 }
 
 struct HostVolume {
-  char name[256];
+  char name[256];  // set once: a slot is only ever its first name's
   char dir[kMax];
   size_t dir_len;
+  std::atomic<bool> live;
 };
-HostVolume g_host_volumes[kMaxHostVolumes];
-int g_host_volume_count;
+struct HostVolumes {
+  std::atomic<int> count;
+  HostVolume v[kMaxHostVolumes];
+};
+HostVolumes g_own_host_volumes;
+// Moved into shared memory before the first fork (share_host_volumes): a drive plugged in
+// later is every process's. ponytail: a reader racing a revived slot's dir may read it torn
+// (one plug in, after an unplug of the same name); a seqlock if that ever shows.
+HostVolumes* g_hv = &g_own_host_volumes;
 
 // The host volume a guest path is in (/Volumes/NAME or below), and where its rest starts.
 const HostVolume* host_volume_of(const char* guest, const char** rest) {
   if (strncmp(guest, "/Volumes/", 9) != 0) return nullptr;
-  for (int i = 0; i < g_host_volume_count; ++i) {
-    const HostVolume& v = g_host_volumes[i];
+  for (int i = 0, c = g_hv->count.load(std::memory_order_acquire); i < c; ++i) {
+    const HostVolume& v = g_hv->v[i];
+    if (!v.live.load(std::memory_order_acquire)) continue;
     const size_t n = strlen(v.name);
     if (strncmp(guest + 9, v.name, n) == 0 && (guest[9 + n] == 0 || guest[9 + n] == '/')) {
       *rest = guest + 9 + n;
@@ -179,31 +189,59 @@ void set_root(const char* r_in) {
   for (SysCacheSlot& slot : g_sys_cache) slot.valid = false;
 }
 
-bool add_host_volume(const char* name, const char* host_dir) {
-  if (g_host_volume_count >= kMaxHostVolumes || !name[0] || strchr(name, '/') || host_dir[0] != '/' ||
-      strlen(name) >= sizeof HostVolume::name)
-    return false;
-  for (int i = 0; i < g_host_volume_count; ++i)
-    if (!strcmp(g_host_volumes[i].name, name)) return false;
-  HostVolume& v = g_host_volumes[g_host_volume_count];
-  char abs[kMax];
-  const char* d = realpath(host_dir, abs) ? abs : host_dir;
-  v.dir_len = strlen(d);
-  while (v.dir_len > 1 && d[v.dir_len - 1] == '/') --v.dir_len;
-  if (v.dir_len < 2 || v.dir_len >= kMax) return false;
-  memcpy(v.dir, d, v.dir_len);
-  v.dir[v.dir_len] = 0;
-  snprintf(v.name, sizeof v.name, "%s", name);
-  ++g_host_volume_count;
-  return true;
+void share_host_volumes(void* mem) {
+  auto* shared = new (mem) HostVolumes;
+  const int c = g_hv->count.load();
+  for (int i = 0; i < c; ++i) {
+    HostVolume& to = shared->v[i];
+    const HostVolume& from = g_hv->v[i];
+    memcpy(to.name, from.name, sizeof to.name);
+    memcpy(to.dir, from.dir, sizeof to.dir);
+    to.dir_len = from.dir_len;
+    to.live.store(from.live.load());
+  }
+  shared->count.store(c);
+  g_hv = shared;
 }
 
-int host_volume_count() { return g_host_volume_count; }
-const char* host_volume_name(int i) { return g_host_volumes[i].name; }
+int add_host_volume(const char* name, const char* host_dir) {
+  if (!name[0] || strchr(name, '/') || host_dir[0] != '/' || strlen(name) >= sizeof HostVolume::name) return -1;
+  char abs[kMax];
+  const char* d = realpath(host_dir, abs) ? abs : host_dir;
+  size_t len = strlen(d);
+  while (len > 1 && d[len - 1] == '/') --len;
+  if (len < 2 || len >= kMax) return -1;
+  // The slot this name had (a drive plugged in again), else a new one.
+  const int c = g_hv->count.load(std::memory_order_acquire);
+  int i = 0;
+  while (i < c && strcmp(g_hv->v[i].name, name) != 0) ++i;
+  if (i == kMaxHostVolumes) return -1;
+  HostVolume& v = g_hv->v[i];
+  if (i < c && v.live.load(std::memory_order_acquire)) return -1;
+  memcpy(v.dir, d, len);
+  v.dir[len] = 0;
+  v.dir_len = len;
+  if (i == c) snprintf(v.name, sizeof v.name, "%s", name);
+  v.live.store(true, std::memory_order_release);
+  if (i == c) g_hv->count.store(c + 1, std::memory_order_release);
+  return i;
+}
+
+int remove_host_volume(const char* name) {
+  for (int i = 0, c = g_hv->count.load(std::memory_order_acquire); i < c; ++i)
+    if (!strcmp(g_hv->v[i].name, name) && g_hv->v[i].live.exchange(false)) return i;
+  return -1;
+}
+
+int host_volume_count() { return g_hv->count.load(std::memory_order_acquire); }
+const char* host_volume_name(int i) { return g_hv->v[i].name; }
+bool host_volume_live(int i) { return g_hv->v[i].live.load(std::memory_order_acquire); }
+size_t host_volumes_size() { return sizeof(HostVolumes); }
 
 bool host_volume_to_guest(const char* host_path, char* guest_out) {
-  for (int i = 0; i < g_host_volume_count; ++i) {
-    const HostVolume& v = g_host_volumes[i];
+  for (int i = 0, c = g_hv->count.load(std::memory_order_acquire); i < c; ++i) {
+    const HostVolume& v = g_hv->v[i];
+    if (!v.live.load(std::memory_order_acquire)) continue;
     if (strncmp(host_path, v.dir, v.dir_len) != 0 || (host_path[v.dir_len] && host_path[v.dir_len] != '/'))
       continue;
     if (!guest_out) return true;

@@ -3,11 +3,15 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.widget.Toast;
@@ -65,22 +69,58 @@ final class MacApps {
         return name.isEmpty() || name.startsWith(".") ? fallback : name;
     }
 
-    /** ikernel's --host-volume for the phone's shared storage, when the app may read it all. */
-    static void bootArguments(Context c, List<String> cmd) {
-        if (!phoneStorage()) return;
-        cmd.add("--host-volume");
-        cmd.add(phoneStorageName(c) + "=" + Environment.getExternalStorageDirectory().getPath());
-        // USB drives and SD cards mounted now; ponytail: read at boot only, hot-plug needs a kernel mount notice.
-        android.os.storage.StorageManager sm = c.getSystemService(android.os.storage.StorageManager.class);
-        int n = 1;
-        for (android.os.storage.StorageVolume v : sm.getStorageVolumes()) {
-            File dir = v.getDirectory();
-            if (n >= 4 || v.isPrimary() || dir == null
-                    || !Environment.MEDIA_MOUNTED.equals(v.getState())) continue;
-            cmd.add("--host-volume");
-            cmd.add(volumeName(v.getDescription(c), dir.getName()) + "=" + dir.getPath());
-            n++;
+    /**
+     * The drives Finder shows, as ikernel reads them (host-volumes beside the Mac's root,
+     * "NAME=DIR" lines): the phone's shared storage, and the USB drives and SD cards Android
+     * has mounted, when the app may read them all. Written only when it changes.
+     */
+    static void writeVolumes(Context c, File home) {
+        StringBuilder list = new StringBuilder();
+        if (phoneStorage()) {
+            list.append(phoneStorageName(c)).append('=')
+                    .append(Environment.getExternalStorageDirectory().getPath()).append('\n');
+            StorageManager sm = c.getSystemService(StorageManager.class);
+            for (StorageVolume v : sm.getStorageVolumes()) {
+                File dir = v.getDirectory();
+                if (v.isPrimary() || dir == null || !Environment.MEDIA_MOUNTED.equals(v.getState())) continue;
+                list.append(volumeName(v.getDescription(c), dir.getName())).append('=')
+                        .append(dir.getPath()).append('\n');
+            }
         }
+        byte[] bytes = list.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        File to = new File(home, "host-volumes"), part = new File(home, "host-volumes.part");
+        try {
+            if (to.exists() && Arrays.equals(Files.readAllBytes(to.toPath()), bytes)) return;
+            Files.write(part.toPath(), bytes);
+            Files.move(part.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.io.IOException e) {
+            android.util.Log.w("idroid", "host-volumes: " + e);
+        }
+    }
+
+    private static boolean watching;
+
+    /** The drives now, and again each time Android mounts or unmounts one while the app runs. */
+    static synchronized void watchVolumes(Context c, File home) {
+        writeVolumes(c, home);
+        if (watching || Build.VERSION.SDK_INT < 30) return;
+        watching = true;
+        Context app = c.getApplicationContext();
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_MEDIA_MOUNTED);
+        filter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
+        filter.addAction(Intent.ACTION_MEDIA_REMOVED);
+        filter.addAction(Intent.ACTION_MEDIA_BAD_REMOVAL);
+        filter.addDataScheme("file");
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                writeVolumes(app, home);
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else app.registerReceiver(receiver, filter);
     }
 
     /** Android's All files access page for this app: allowed there, or taken back. */

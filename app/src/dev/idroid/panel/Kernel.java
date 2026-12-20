@@ -171,7 +171,9 @@ final class Kernel {
             MouseState.bootArguments(cmd, Mouse.devices());
             Gamepad.bootArguments(cmd);
         }
-        if (device == Device.MAC && !safe) MacApps.bootArguments(c, cmd);
+        // Safe mode: no drive (and none left from an earlier boot's list).
+        if (device == Device.MAC && !safe) MacApps.watchVolumes(c, home);
+        else if (device == Device.MAC) new File(home, "host-volumes").delete();
         // Read once so a change during startup takes effect on the next boot.
         File root = new File(home, "root");
         android.content.SharedPreferences panelPrefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);

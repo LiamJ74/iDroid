@@ -29,6 +29,7 @@
 #include "log.h"
 #include "path.h"
 #include "proc.h"
+#include "shm.h"
 #include "trap.h"
 
 namespace idroid { extern char g_exe_path[1024]; }
@@ -869,6 +870,92 @@ void boot() {
       closedir(dir);
     }
   }
+}
+
+namespace {
+
+struct HostVolumeList {
+  std::atomic_flag busy;  // a process is following the list: the others go on
+  std::atomic<int64_t> seen_ns{-2};  // the list's mtime as last followed (-1: no list)
+  bool pinned[path::kMaxHostVolumes];  // from the command line
+};
+HostVolumeList* g_host_list;
+
+std::string host_place(const char* name) { return std::string(path::root()) + "/Volumes/" + name; }
+
+// /Volumes and an empty folder per volume in it (what a listing of /Volumes shows; the mount
+// point itself is the host's folder: path::to_host), and the mount: writable, the host file
+// system's free space, browsable, ownership ignored as on a removable drive
+// (MNT_IGNORE_OWNERSHIP): its files are the host's, not the guest users'.
+void mount_host_volume(int slot) {
+  const char* name = path::host_volume_name(slot);
+  const std::string volumes = std::string(path::root()) + "/Volumes", place = host_place(name);
+  if (mkdir(volumes.c_str(), 0755) == 0) darwin::set_guest_mode(volumes.c_str(), -1, 0755);
+  if (mkdir(place.c_str(), 0755) == 0) darwin::set_guest_mode(place.c_str(), -1, 0755);
+  // f_mntfromname: short, with no space (Finder reads it into 32 bytes, "bsd_name_len (32) too
+  // short", and then refuses to open the volume: "unable to validate volume").
+  const std::string on = std::string("/Volumes/") + name, from = "idroid-host:" + std::to_string(slot);
+  if (trap::add_volume(on.c_str(), from.c_str(), name, 0x8 | 0x10 | 0x1000 | 0x8000 | 0x200000, "", 0, 0, 0, 0,
+                       false, nullptr) < 0)
+    logf("ikernel: host volume %s: not mounted", on.c_str());
+  else
+    logf("ikernel: host volume %s mounted", on.c_str());
+}
+
+int64_t list_mtime(const std::string& list) {
+  struct stat st;
+  if (stat(list.c_str(), &st) != 0) return -1;
+  return static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+}
+
+}  // namespace
+
+void init_host_volumes() {
+  path::share_host_volumes(shm::alloc(path::host_volumes_size()));
+  g_host_list = new (shm::alloc(sizeof *g_host_list)) HostVolumeList;
+  for (int i = 0; i < path::host_volume_count(); ++i) {
+    g_host_list->pinned[i] = true;
+    mount_host_volume(i);
+  }
+  sync_host_volumes();
+}
+
+void sync_host_volumes() {
+  if (!g_host_list) return;
+  const std::string list = std::string(path::root()) + "/../host-volumes";
+  const int64_t mtime = list_mtime(list);
+  if (mtime == g_host_list->seen_ns.load(std::memory_order_acquire)) return;
+  if (g_host_list->busy.test_and_set(std::memory_order_acquire)) return;
+  // Before the read: a list written meanwhile is read again by the next call.
+  g_host_list->seen_ns.store(mtime, std::memory_order_release);
+  std::vector<std::pair<std::string, std::string>> want;
+  if (FILE* f = fopen(list.c_str(), "re")) {
+    char line[path::kMax + 300];
+    while (fgets(line, sizeof line, f)) {
+      std::string l(line);
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+      const size_t eq = l.find('=');
+      if (eq != std::string::npos && eq) want.emplace_back(l.substr(0, eq), l.substr(eq + 1));
+    }
+    fclose(f);
+  }
+  for (int i = 0; i < path::host_volume_count(); ++i) {
+    const char* name = path::host_volume_name(i);
+    if (g_host_list->pinned[i] || !path::host_volume_live(i)) continue;
+    bool kept = false;
+    for (const auto& w : want) kept = kept || w.first == name;
+    if (kept || path::remove_host_volume(name) < 0) continue;
+    trap::remove_volume((std::string("/Volumes/") + name).c_str());
+    rmdir(host_place(name).c_str());
+    logf("ikernel: host volume /Volumes/%s taken out", name);
+  }
+  for (const auto& [name, dir] : want) {
+    struct stat st;
+    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;  // not readable: not mounted
+    const int slot = path::add_host_volume(name.c_str(), dir.c_str());
+    if (slot >= 0) mount_host_volume(slot);
+  }
+  g_host_list->busy.clear(std::memory_order_release);
 }
 
 }  // namespace idroid::diskimage

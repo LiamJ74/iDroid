@@ -943,6 +943,10 @@ func applyMacLaunchdPruning(root string) error {
 	if err := removeLegacyMacDesktopBackdrop(root); err != nil {
 		return err
 	}
+	// The job files above are plain writes: flush them before the stamp, or a phone that
+	// restarts on its own right after leaves them zero-filled under a current stamp, and
+	// launchd starts nothing past the boot tasks.
+	syscall.Sync()
 	stampPath := filepath.Join(root, "System/Library/xpc/.launchd.pruned")
 	if err := writeFileAtomic(stampPath, []byte(macLaunchdPruneVersion)); err != nil {
 		return err
@@ -1088,10 +1092,35 @@ func refreshMacLaunchd(root string) error {
 		return err
 	}
 	stampPath := filepath.Join(root, "System/Library/xpc/.launchd.pruned")
-	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macLaunchdPruneVersion {
+	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macLaunchdPruneVersion &&
+		!macLaunchJobLost(root) {
 		return nil
 	}
 	return applyMacLaunchdPruning(root)
+}
+
+// macLaunchJobLost reports a job file that starts with zeros: written by an fwprep that did
+// not flush them before a crash. Pruning again makes them anew from the .orig copies.
+func macLaunchJobLost(root string) bool {
+	for _, rel := range []string{
+		"System/Library/LaunchDaemons", "System/Library/LaunchAgents",
+		"Library/Apple/System/Library/LaunchDaemons", "Library/Apple/System/Library/LaunchAgents",
+	} {
+		entries, _ := os.ReadDir(filepath.Join(root, rel))
+		for _, e := range entries {
+			f, err := os.Open(filepath.Join(root, rel, e.Name()))
+			if err != nil {
+				continue
+			}
+			head := make([]byte, 8)
+			n, _ := f.Read(head)
+			f.Close()
+			if n > 0 && bytes.Count(head[:n], []byte{0}) == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const macInputJobKey = "/System/Library/LaunchAgents/dev.idroid.mac-input.plist"

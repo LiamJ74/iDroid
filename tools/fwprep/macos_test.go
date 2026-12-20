@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/hex"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -384,7 +386,6 @@ func TestPruneMacSystemLibraryTreeStateMalformed(t *testing.T) {
 		pruneMacSystemLibraryTreeState(doc) // must not panic
 	}
 }
-
 // StorageKit's copyPhysicalStoresMediaWithDADisk: from a container's whole disk, its parent
 // (the container scheme), then that scheme's parents that are IOMedia: the partition. With
 // none, storagekitd retries every 100 ms. Volumes sit under their container's disk.
@@ -432,5 +433,25 @@ func TestMacAPFSPhysicalStores(t *testing.T) {
 	// The volumes keep the UUIDs they had as disk0s1sN (the Data volume was made with them).
 	if u, _ := byBSD["disk1s1"].props.get("UUID"); u != vStr(macVolumeUUID("disk0s1s1")) {
 		t.Errorf("System volume UUID %v changed", u)
+	}
+}
+
+func TestMacLaunchJobLost(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "System/Library/LaunchAgents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.plist"), []byte("<?xml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if macLaunchJobLost(root) {
+		t.Fatal("an intact job file counts as lost")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.plist"), make([]byte, 530), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if !macLaunchJobLost(root) {
+		t.Fatal("a zero-filled job file is not seen")
 	}
 }

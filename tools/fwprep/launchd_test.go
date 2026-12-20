@@ -2048,7 +2048,6 @@ func checkMacLaunchdUpgrade(t *testing.T, previous string) {
 	for _, removed := range []string{
 		"/System/Library/LaunchDaemons/com.apple.PowerUIAgent.plist",
 		"/System/Library/LaunchAgents/com.apple.replayd.plist",
-		"/System/Library/LaunchAgents/com.apple.siriactionsd.plist",
 		"/System/Library/LaunchAgents/com.apple.accessibility.axassetsd.plist",
 		"/System/Library/LaunchAgents/dev.idroid.macos.desktop.plist",
 	} {
@@ -2058,6 +2057,10 @@ func checkMacLaunchdUpgrade(t *testing.T, previous string) {
 	}
 	if lds["/System/Library/LaunchDaemons/com.apple.WindowServer.plist"] == nil {
 		t.Error("WindowServer was unexpectedly removed")
+	}
+	// Control Center controls make their action an intent reference through siriactionsd.
+	if lds["/System/Library/LaunchAgents/com.apple.siriactionsd.plist"] == nil {
+		t.Error("siriactionsd was unexpectedly removed")
 	}
 	if lds["/System/Library/LaunchDaemons/com.apple.airportd.plist"] == nil {
 		t.Error("airportd was unexpectedly removed")
@@ -2089,7 +2092,6 @@ func checkMacLaunchdUpgrade(t *testing.T, previous string) {
 		"Library/Application Support/iDroid/wallpaper.jpg",
 		"Library/Application Support/iDroid",
 		"System/Library/LaunchAgents/com.apple.replayd.plist",
-		"System/Library/LaunchAgents/com.apple.siriactionsd.plist",
 		"Library/Apple/System/Library/LaunchDaemons/com.apple.usbmuxd.plist",
 	} {
 		if _, err := os.Stat(filepath.Join(root, removed)); !os.IsNotExist(err) {

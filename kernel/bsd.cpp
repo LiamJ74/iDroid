@@ -834,6 +834,19 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
   if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
   const bool destructive = (lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND));
   if (sandbox::host_path_denied(host_path, destructive)) return Sys::fail(d::EPERM_);
+  // Profiles are not evaluated, but the data vault that caches sandbox profiles (storage class
+  // shortcuts_sandbox_profile) is one no profile opens to its own process: siriactionsd and
+  // BackgroundShortcutRunner list it once sandboxed (WFSandboxEnter) and exit unless refused
+  // (NSFileReadNoPermissionError). Other vaults stay open to their entitled, sandboxed owners
+  // (ThumbnailsAgent's thumbnail cache).
+  if ((lflags & O_DIRECTORY) && proc::sandboxed(proc::self_pid())) {
+    char sc[64];
+    const ssize_t n = getxattr(host_path, "user.com.apple.rootless", sc, sizeof sc - 1);
+    static constexpr char kProfiles[] = "sandbox_profile";
+    if (n >= static_cast<ssize_t>(sizeof kProfiles - 1) &&
+        !memcmp(sc + n - (sizeof kProfiles - 1), kProfiles, sizeof kProfiles - 1))
+      return Sys::fail(d::EPERM_);
+  }
   // Under /Volumes, checked with its folder pinned against an attach placing a volume there
   // (pin_volume_path, VolumePin), and opened through that folder (open_name) with nothing held.
   std::optional<VolumePin> pin;

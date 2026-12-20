@@ -1798,7 +1798,11 @@ void shed_under_pressure() {
   // extensions (e.g. Share.appex, Folder.appex) untouched until pct < 12 and WebKit/daemons
   // strictly gated on severe (pct < 6). With less host memory shed_levels() sheds the
   // on-demand ones whatever their number from 1.2 GB, and WebKit/daemons from 600 MB.
-  const ShedLevels levels = shed_levels(total_kb);
+  ShedLevels levels = shed_levels(total_kb);
+  // A Mac shows its interactive extensions in place: System Settings' panes (the open one's
+  // loss reads "Extension process exited") and the desktop's wallpaper providers. macOS has no
+  // jetsam for them, so they go only with WebKit's helpers, at the severe level.
+  if (identity::mac()) levels.interactive_pct = levels.severe_pct;
   int early_appex = 0;
   if (pct >= levels.ondemand_pct && pct < 35) {
     shm::Hold h(g->lock);

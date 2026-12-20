@@ -949,6 +949,22 @@ public final class MainActivity extends Activity {
         bluetooth.input();
     }
 
+    /**
+     * One UI (Samsung DeX above all) keeps the Meta key's shortcuts for itself: Meta+Tab, +D,
+     * +N, +Space... never reach the app. macOS's Command key is that key, so the Mac asks for
+     * them while it is in front (SemWindowManager.requestMetaKeyEvent). Elsewhere: nothing.
+     */
+    private void requestMetaKeys() {
+        try {
+            Class<?> c = Class.forName("com.samsung.android.view.SemWindowManager");
+            Object wm = c.getMethod("getInstance").invoke(null);
+            c.getMethod("requestMetaKeyEvent", android.content.ComponentName.class, boolean.class)
+                    .invoke(wm, getComponentName(), true);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            // Not One UI, or a version without it.
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -969,6 +985,7 @@ public final class MainActivity extends Activity {
         if (quickActions != null) quickActions.setActive(!isInPictureInPictureMode());
         if (mic != null) mic.focus(hasWindowFocus() && !isInPictureInPictureMode());
         if (mac && panel != null) panel.reloadMacPrefs();
+        if (mac) requestMetaKeys();
         if (mac && macControls != null) {
             macControls.reloadPrefs();
             macControls.updateHardwareKeyboard(getResources().getConfiguration());

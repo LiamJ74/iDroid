@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "aks.h"
 #include "avc.h"
@@ -63,7 +64,7 @@ void usage() {
           "usage: ikernel --root DIR [--direct-lookup] [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
           "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
           "[--bluetooth-socket PATH] [--carplay-bluetooth] [--casefold-volume PATH] "
-          "[--scratch DIR] [--pacga-trap] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
+          "[--scratch DIR] [--pacga-trap] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] [--host-volume NAME=DIR]... "
           "[--gamepad SLOT VID PID FLAGS UUID NAME]... [--keyboard SLOT VID PID FLAGS UUID NAME]... [--mouse SLOT VID PID FLAGS UUID NAME]... "
           "[--p-cores PROGRAMS] [--e-cores PROGRAMS] "
           "[--avc-decoder] [--hevc-decoder] [--vp9-decoder] [--av1-decoder] "
@@ -116,6 +117,7 @@ int main(int argc, char** argv) {
   const char* battery_socket = nullptr;
   const char* torch_socket = nullptr;
   const char* wifi_socket = nullptr;
+  std::vector<const char*> host_volumes;  // --host-volume NAME=DIR
   int first_pid = -1;
   bool sileo_enabled = false;
   bool home_placement = false;
@@ -191,6 +193,7 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--torch-socket") && i + 1 < argc) torch_socket = argv[++i];
     else if (!strcmp(argv[i], "--wifi-socket") && i + 1 < argc) wifi_socket = argv[++i];
+    else if (!strcmp(argv[i], "--host-volume") && i + 1 < argc) host_volumes.push_back(argv[++i]);
     else if ((!strcmp(argv[i], "--keyboard") || !strcmp(argv[i], "--mouse") || !strcmp(argv[i], "--gamepad")) &&
              i + 6 < argc) {
       bool mouse = !strcmp(argv[i], "--mouse"), pad = !strcmp(argv[i], "--gamepad");
@@ -263,6 +266,12 @@ int main(int argc, char** argv) {
   threads::qos_nice_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  for (const char* hv : host_volumes) {
+    std::string spec(hv);
+    const size_t eq = spec.find('=');
+    if (eq == std::string::npos || !path::add_host_volume(spec.substr(0, eq).c_str(), spec.c_str() + eq + 1))
+      logf("ikernel: --host-volume %s: not taken", hv);
+  }
   if (bluetooth::socket_path) {
     // Keep the idle VM fallback for other roots or a developer's own transport.
     const auto& model = identity::get();
@@ -368,7 +377,27 @@ int main(int argc, char** argv) {
   trap::init_ino_cache();  // before the first fork: shared fsgetpath/openbyid inode cache
   // The disk images' volumes an earlier boot left: gone. Only by the macOS system's own boot
   // (not a --scratch run or a single program beside a running guest, whose volumes they are).
-  if (identity::mac() && !scratch && !strcmp(program, "/sbin/launchd")) diskimage::boot();
+  if (identity::mac() && !scratch && !strcmp(program, "/sbin/launchd")) {
+    diskimage::boot();
+    // The host's folders given as volumes: mounted in /Volumes from the start, writable, the
+    // host's file system's free space (no image size), browsable, ownership ignored as on a
+    // removable drive (MNT_IGNORE_OWNERSHIP): their files are the host's, not the guest users'.
+    // /Volumes (made by the first attach otherwise) and an empty folder per volume in it: what
+    // a listing of /Volumes shows. The mount point itself is the host's folder (path::to_host).
+    const std::string volumes = std::string(path::root()) + "/Volumes";
+    if (path::host_volume_count() && mkdir(volumes.c_str(), 0755) == 0) darwin::set_guest_mode(volumes.c_str(), -1, 0755);
+    for (int v = 0; v < path::host_volume_count(); ++v) {
+      const char* name = path::host_volume_name(v);
+      const std::string place = volumes + "/" + name;
+      if (mkdir(place.c_str(), 0755) == 0) darwin::set_guest_mode(place.c_str(), -1, 0755);
+      // f_mntfromname: short, with no space (Finder reads it into 32 bytes, "bsd_name_len (32) too
+      // short", and then refuses to open the volume: "unable to validate volume").
+      std::string on = std::string("/Volumes/") + name, from = "idroid-host:" + std::to_string(v);
+      if (trap::add_volume(on.c_str(), from.c_str(), name, 0x8 | 0x10 | 0x1000 | 0x8000 | 0x200000, "", 0, 0, 0, 0,
+                           false, nullptr) < 0)
+        logf("ikernel: host volume %s: not mounted", on.c_str());
+    }
+  }
   trap::init_boot_session_uuid();  // before the first fork: single boot-wide kern.bootsessionuuid
   iokit::init_panel_power();
   battery::init();  // before the first fork: every guest process reads the same report

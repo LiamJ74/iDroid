@@ -503,7 +503,8 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
     if (readable) *readable = false;
     return 0;
   }
-  if (n < 0) return errno == ENODATA ? 0 : err(errno);
+  // A file system without extended attributes (Android's shared storage) keeps no flags.
+  if (n < 0) return errno == ENODATA || errno == EOPNOTSUPP ? 0 : err(errno);
   if (n == sizeof(uint32_t)) {
     *flags = record.before.flags;
     // Legacy Data trees can have a separate ID, or only UF_TRACKED.
@@ -569,6 +570,9 @@ Owner default_owner(const char* host_path, int fd) {
     buf[n] = 0;
     host_path = buf;
   }
+  // A host folder's volume (--host-volume) is mounted ignoring ownership, as a removable drive
+  // is (MNT_IGNORE_OWNERSHIP): its files are the user's.
+  if (path::host_volume_count() && path::host_volume_to_guest(host_path, nullptr)) return user;
   const size_t rl = path::root_len();
   const char* p = (rl > 1 && strncmp(host_path, path::root(), rl) == 0 &&
                    (host_path[rl] == '/' || !host_path[rl]))

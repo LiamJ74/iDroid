@@ -52,7 +52,37 @@ void pop(char* p, size_t* len) {
   p[*len] = 0;
 }
 
+struct HostVolume {
+  char name[256];
+  char dir[kMax];
+  size_t dir_len;
+};
+HostVolume g_host_volumes[kMaxHostVolumes];
+int g_host_volume_count;
+
+// The host volume a guest path is in (/Volumes/NAME or below), and where its rest starts.
+const HostVolume* host_volume_of(const char* guest, const char** rest) {
+  if (strncmp(guest, "/Volumes/", 9) != 0) return nullptr;
+  for (int i = 0; i < g_host_volume_count; ++i) {
+    const HostVolume& v = g_host_volumes[i];
+    const size_t n = strlen(v.name);
+    if (strncmp(guest + 9, v.name, n) == 0 && (guest[9 + n] == 0 || guest[9 + n] == '/')) {
+      *rest = guest + 9 + n;
+      return &v;
+    }
+  }
+  return nullptr;
+}
+
 bool to_host(const char* guest, char* host) {
+  const char* rest;
+  if (const HostVolume* v = host_volume_of(guest, &rest)) {
+    const size_t n = strlen(rest);
+    if (v->dir_len + n + 1 > kMax) return false;
+    memcpy(host, v->dir, v->dir_len);
+    memcpy(host + v->dir_len, rest, n + 1);
+    return true;
+  }
   size_t n = strlen(guest);
   if (g_root_len + n + 1 > kMax) return false;
   memcpy(host, g_root, g_root_len);
@@ -152,6 +182,40 @@ void set_root(const char* r_in) {
   g_root[g_root_len] = 0;
   if (!g_shm[0]) snprintf(g_shm, sizeof g_shm, "%s/../.ikernel-shm", g_root);
   for (SysCacheSlot& slot : g_sys_cache) slot.valid = false;
+}
+
+bool add_host_volume(const char* name, const char* host_dir) {
+  if (g_host_volume_count >= kMaxHostVolumes || !name[0] || strchr(name, '/') || host_dir[0] != '/' ||
+      strlen(name) >= sizeof HostVolume::name)
+    return false;
+  HostVolume& v = g_host_volumes[g_host_volume_count];
+  char abs[kMax];
+  const char* d = realpath(host_dir, abs) ? abs : host_dir;
+  v.dir_len = strlen(d);
+  while (v.dir_len > 1 && d[v.dir_len - 1] == '/') --v.dir_len;
+  if (v.dir_len < 2 || v.dir_len >= kMax) return false;
+  memcpy(v.dir, d, v.dir_len);
+  v.dir[v.dir_len] = 0;
+  snprintf(v.name, sizeof v.name, "%s", name);
+  ++g_host_volume_count;
+  return true;
+}
+
+int host_volume_count() { return g_host_volume_count; }
+const char* host_volume_name(int i) { return g_host_volumes[i].name; }
+
+bool host_volume_to_guest(const char* host_path, char* guest_out) {
+  for (int i = 0; i < g_host_volume_count; ++i) {
+    const HostVolume& v = g_host_volumes[i];
+    if (strncmp(host_path, v.dir, v.dir_len) != 0 || (host_path[v.dir_len] && host_path[v.dir_len] != '/'))
+      continue;
+    if (!guest_out) return true;
+    const char* rest = host_path + v.dir_len;
+    if (9 + strlen(v.name) + strlen(rest) + 1 > kMax) return false;
+    snprintf(guest_out, kMax, "/Volumes/%s%s", v.name, rest);
+    return true;
+  }
+  return false;
 }
 
 const char* root() { return g_root; }

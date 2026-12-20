@@ -1194,6 +1194,9 @@ public final class SettingsActivity extends Activity {
             indexSetting(R.string.mac_dmg,
                     "mac dmg disk image extract apps hfs apfs 安装 应用 解包 提取 磁盘映像", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
+            indexSetting(R.string.mac_phone_storage,
+                    "phone storage internal finder volume all files 存储 手机 访达 宗卷", Page.APPS,
+                    R.drawable.ic_ui_home_apps, green);
             indexSetting(R.string.files_mac_downloads,
                     "mac downloads files finder 文件 下载 访达 传输", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
@@ -1775,6 +1778,15 @@ public final class SettingsActivity extends Activity {
                     v -> MacApps.choose(this));
             row(g, getString(R.string.files_mac_downloads), getString(R.string.mac_downloads_detail),
                     v -> MacApps.downloads(this));
+            if (Build.VERSION.SDK_INT >= 30) {
+                LinearLayout storage = group(null);
+                row(storage, getString(R.string.mac_phone_storage),
+                        MacApps.phoneStorage()
+                                ? getString(R.string.mac_phone_storage_on, MacApps.phoneStorageName(this))
+                                : getString(R.string.mac_phone_storage_off),
+                        v -> MacApps.choosePhoneStorage(this));
+                ui.footer(storage, Device.current(this).words(getString(R.string.display_next_boot)));
+            }
             return;
         }
         row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail, current.system),

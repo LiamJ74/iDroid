@@ -1504,9 +1504,9 @@ Sys quarantine_attr(int held, bool write, const QuarantineFileArgs& a) {
   ssize_t len = readlink(file, hp, sizeof hp - 1);
   if (len < 0) return Sys::fail(d::err(errno));
   hp[len] = 0;
-  size_t root = path::root_len();
-  if (!root || strncmp(hp, path::root(), root) || (hp[root] && hp[root] != '/'))
-    return Sys::fail(d::EBADF_);
+  // A guest's file: under its root, or in a host folder's volume (path::strip_root).
+  char guest[path::kMax];
+  if (!path::root_len() || !path::strip_root(hp, guest)) return Sys::fail(d::EBADF_);
   struct stat st;
   if (fstat(held, &st) != 0) return Sys::fail(d::err(errno));
   if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return Sys::fail(d::ENOTSUP_);
@@ -2435,9 +2435,8 @@ bool volume_root(const char* guest) {
 
 int32_t volume_dev(const char* host_path, bool* at_root) {
   if (at_root) *at_root = false;
-  const size_t rl = path::root_len();
-  if (strncmp(host_path, path::root(), rl) == 0 && (host_path[rl] == '/' || !host_path[rl])) {
-    const char* guest = host_path[rl] ? host_path + rl : "/";
+  char guest[path::kMax];
+  if (path::strip_root(host_path, guest)) {
     const Mount& m = identity_mount(guest);
     if (at_root) *at_root = !strcmp(guest, m.on);
     return m.fsid;
@@ -3335,7 +3334,14 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           // truncates what does not fit, and a cut-off record would end the buffer).
           uint64_t left = a[3] - used;
           alignas(8) uint8_t rec[8192];
-          Sys r = do_getattrlist(ch, cg, a[1], reinterpret_cast<uint64_t>(rec), sizeof rec - 8,
+          // A host folder's volume (--host-volume): its mount point in /Volumes is the host
+          // folder (path::to_host), not the empty folder the listing reads.
+          const char* entry_host = ch;
+          char vh[path::kMax];
+          if (path::host_volume_count() && glen == 8 && !strcmp(dir_guest, "/Volumes") &&
+              path::resolve(cg, false, vh) == 0)
+            entry_host = vh;
+          Sys r = do_getattrlist(entry_host, cg, a[1], reinterpret_cast<uint64_t>(rec), sizeof rec - 8,
                                  kFsoptNoFollow | kFsoptCmnExtended | (a[4] & 0x8 /*FSOPT_PACK_INVAL_ATTRS*/), -1, false,
                                  &bulk);
           if (r.err) {

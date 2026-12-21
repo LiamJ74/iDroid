@@ -400,6 +400,14 @@ int main() {
       if (fd >= 0) close(fd);
     }
 
+    // /usr/local is Data's (a firmlink): writable, as the rest of /usr is not.
+    if (!darwin::is_macos_sealed_guest_path("/usr/lib/a") || darwin::is_macos_sealed_guest_path("/usr/local/share") ||
+        darwin::is_macos_sealed_guest_path("/usr/local") || !darwin::is_macos_sealed_guest_path("/usr/localx")) {
+      fprintf(stderr, "FAIL /usr/local writable on a sealed system\n");
+      ++failures;
+    } else {
+      printf("ok /usr/local writable on a sealed system\n");
+    }
     // Excluded writable subtree (/usr/local) must reflect symlink replacement even when ssv=true.
     at("/usr/local/a", want);
     expect("/usr/local/link", 0, want);

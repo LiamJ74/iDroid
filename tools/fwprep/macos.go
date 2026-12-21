@@ -188,6 +188,9 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
+		// LiveFS, FSKit's file systems in the kernel: fskitd hands it its port at start and
+		// quits without it, and StorageKit (diskutil, Settings' Storage) waits on fskitd.
+		service("com_apple_filesystems_lifs", "com_apple_filesystems_lifs", base, nil, id),
 		batteryService(id),
 	}
 

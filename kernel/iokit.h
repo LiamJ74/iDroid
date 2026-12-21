@@ -4,6 +4,8 @@
 // /System/Library/Caches/idroid/registry.bin, built by tools/fwprep/registry.go), matching,
 // properties in binary and XML form, iterators and user-client connections.
 #pragma once
+#include <string>
+
 #include "mig.h"
 
 namespace idroid::iokit {
@@ -41,6 +43,10 @@ bool disk_node(const char* name, bool* raw, uint32_t* rdev);
 // The UUID of the system volume (the AppleAPFSVolume "Macintosh HD"), as kern.bootuuid gives it:
 // apfs_boot_util looks the boot device up by it. nullptr where there is none (iOS).
 const char* boot_volume_uuid();
+
+// An APFS volume of the registry by its BSD name (disk0s1s1): its name and UUID, as apfs.util's
+// probes give them to diskarbitrationd (diskimage::plan_exec). False for any other name.
+bool apfs_volume(const char* bsd, std::string* name, std::string* uuid);
 
 // iokit_user_client_trap(connect, index, p1..p6): a[0] is the connection's name.
 uint64_t user_client_trap(const uint64_t* a);

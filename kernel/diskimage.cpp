@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "darwin.h"
+#include "iokit.h"
 #include "log.h"
 #include "path.h"
 #include "proc.h"
@@ -673,8 +674,31 @@ std::string info(bool plist) {
   return out;
 }
 
+// diskarbitrationd's probes of the internal disk's APFS volumes, which no tool here can read
+// (there is no /dev/rdisk): "apfs.util -p disk0s1s1 removable readonly" (the volume's name,
+// FSUR_RECOGNIZED), "apfs.util -k disk0s1s1" (its UUID, FSUR_IO_SUCCESS) and "fsck_apfs -q
+// /dev/rdisk0s1s1" (clean). The verb is the option; the target, the BSD name.
+const char* apfs_probe(const char* exe, const char* const* argv) {
+  const char* base = strrchr(exe, '/');
+  base = base ? base + 1 : exe;
+  bool util = strcmp(base, "apfs.util") == 0, fsck = strcmp(base, "fsck_apfs") == 0;
+  if (!(util || fsck) || !argv[0] || !argv[1] || !argv[2]) return nullptr;
+  if (util ? strcmp(argv[1], "-p") && strcmp(argv[1], "-k") : strcmp(argv[1], "-q") || argv[3]) return nullptr;
+  const char* dev = argv[2];
+  if (!strncmp(dev, "/dev/", 5)) dev += 5;
+  if (!strncmp(dev, "rdisk", 5)) ++dev;
+  return iokit::apfs_volume(dev, nullptr, nullptr) ? dev : nullptr;
+}
+
 [[gnu::noinline]] bool plan_exec(const char* exe, const char* const* argv, ExecRequest& request) {
-  if (!d::g_macos_ssv || strcmp(exe, "/usr/bin/hdiutil") != 0) return false;
+  if (!d::g_macos_ssv) return false;
+  if (const char* dev = apfs_probe(exe, argv)) {
+    request = {};
+    request.verb = argv[1];
+    request.target = dev;
+    return true;
+  }
+  if (strcmp(exe, "/usr/bin/hdiutil") != 0) return false;
   if (!argv[0] || !argv[1]) return false;
   std::string verb = argv[1];
   bool attaching = verb == "attach" || verb == "mount";
@@ -719,6 +743,13 @@ std::string info(bool plist) {
 [[gnu::noinline]] char** run_exec(const ExecRequest& request) {
   auto [verb, target, mount_point, mount_root, attaching, plist, quiet, browse, force] = request;
   if (strcmp(verb, "info") == 0) return answer(info(plist), "", 0, nullptr);
+  if (verb[0] == '-') {  // apfs_probe
+    std::string name, uuid;
+    iokit::apfs_volume(target, &name, &uuid);
+    if (strcmp(verb, "-p") == 0) return answer(name, "", 255, nullptr);  // FSUR_RECOGNIZED (-1)
+    if (strcmp(verb, "-k") == 0) return answer(uuid, "", 253, nullptr);  // FSUR_IO_SUCCESS (-3)
+    return answer("", "", 0, nullptr);
+  }
   std::string out, err;
   int code = 0;
   const char* notice = nullptr;

@@ -3478,6 +3478,13 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // unmount(2) of an attached disk image's volume (Finder's eject, umount, diskutil):
       // it goes, and its files with it (kernel/diskimage.cpp).
       if (n == B_unmount && unmount_attached(gstr(a[0]), a[1], out)) return true;
+      // diskarbitrationd's automount of the internal disk's other APFS volumes (VM, Recovery,
+      // Update, xART...) under /Volumes: nothing would be there but an empty folder in Finder.
+      if (n == B_mount && d::g_macos_ssv && !strncmp(gstr(a[1]), "/Volumes/", 9)) {
+        ILOG(kMissing, "mount %s %s: refused", gstr(a[0]), gstr(a[1]));
+        *out = Sys::fail(d::EPERM_);
+        return true;
+      }
       if (n == B_mount || n == B_unmount)
         ILOG(kMissing, "%s %s: pretended", bsd_name(n), n == B_mount ? gstr(a[1]) : gstr(a[0]));
       else

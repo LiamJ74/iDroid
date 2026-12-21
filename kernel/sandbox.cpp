@@ -16,6 +16,7 @@
 #include "path.h"
 #include "proc.h"
 #include "shm.h"
+#include "sbpl.h"
 #include "trap.h"
 
 namespace idroid::sandbox {
@@ -40,6 +41,16 @@ ExtensionTable g_grants;
 bool g_bypass_entitlement = false;
 bool g_container_manager_entitlement = false;
 char g_exe_path[path::kMax] = {};
+// The SBPL profile sandbox-exec was started with, until it applies it; then the one in force.
+// Both stay through fork and exec, as a sandbox does.
+sbpl::Profile* g_staged = nullptr;
+sbpl::Profile* g_profile = nullptr;
+
+bool profile_denies(const char* guest_path, bool need_write) {
+  if (!g_profile || sbpl::allows(*g_profile, need_write ? sbpl::kWrite : sbpl::kRead, guest_path)) return false;
+  ILOG(kMissing, "sandbox: profile denies %s %s", need_write ? "file-write" : "file-read", guest_path);
+  return true;
+}
 
 bool fill_random_key(uint8_t out[kKeyLen]) {
   size_t got = 0;
@@ -186,12 +197,12 @@ bool host_path_denied(const char* host_path, bool need_write) {
   if (!g_shared || !g_shared->ready) return false;
   const char* guest = guest_path_from_host(host_path);
   if (!guest) return false;
-  return evaluate_guest_path_denied(guest, need_write);
+  return profile_denies(guest, need_write) || evaluate_guest_path_denied(guest, need_write);
 }
 
 bool guest_path_denied(const char* guest_path, bool need_write) {
   if (!g_shared || !g_shared->ready || !guest_path || guest_path[0] != '/') return false;
-  return evaluate_guest_path_denied(guest_path, need_write);
+  return profile_denies(guest_path, need_write) || evaluate_guest_path_denied(guest_path, need_write);
 }
 
 CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write) {
@@ -309,6 +320,40 @@ int release_extension(int64_t handle) {
   if (handle <= 0) return d::EINVAL_;
   std::lock_guard<std::mutex> lock(g_ext_mu);
   return g_exts.release(handle) ? 0 : d::ENOENT_;
+}
+
+void stage_profile(const char* exe, char* const* argv) {
+  if (!exe || strcmp(exe, "/usr/bin/sandbox-exec") || !argv || g_profile) return;
+  // sandbox-exec [-f file | -n name | -p text] [-D key=value ...] command ...
+  std::string text;
+  for (int i = 1; argv[i] && argv[i][0] == '-' && argv[i + 1]; i += 2) {
+    if (!strcmp(argv[i], "-p")) {
+      text = argv[i + 1];
+    } else if (!strcmp(argv[i], "-f")) {
+      char hp[path::kMax], canon[path::kMax];
+      if (path::resolve(argv[i + 1], true, hp, canon)) return;
+      const int fd = open(hp, O_RDONLY | O_CLOEXEC);
+      if (fd < 0) return;
+      char buf[4096];
+      for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;) text.append(buf, static_cast<size_t>(n));
+      close(fd);
+    }
+  }
+  if (text.empty()) return;
+  auto* prof = new sbpl::Profile;
+  if (!sbpl::parse(text.c_str(), prof)) {
+    ILOG(kMissing, "sandbox-exec: profile not understood, not enforced");
+    delete prof;
+    return;
+  }
+  delete g_staged;
+  g_staged = prof;
+}
+
+void apply_profile() {
+  if (g_profile || !g_staged) return;
+  g_profile = g_staged;
+  g_staged = nullptr;
 }
 
 }  // namespace idroid::sandbox

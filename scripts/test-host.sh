@@ -123,6 +123,7 @@ HOST_TESTS="
   mmaptailtest
   workqueue_pending
   sandboxtest
+  sbpltest
   owncontainertest
   keventactivetest
   fseventsidtest
@@ -292,6 +293,7 @@ if [ -x "$CXX" ]; then
   link_test mmaptailtest tests/host/mmaptailtest.cpp
   link_test workqueue_pending tests/host/workqueue_pending.cpp
   link_test sandboxtest    tests/host/sandboxtest.cpp
+  link_test sbpltest       tests/host/sbpltest.cpp
   link_test owncontainertest tests/host/owncontainertest.cpp "$OBJ/sandbox.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test keventactivetest tests/host/keventactivetest.cpp
   link_test fseventsidtest tests/host/fseventsidtest.cpp
@@ -644,6 +646,10 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/sandboxtest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/sandboxtest.cpp -o build/host/sandboxtest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/sbpltest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/sbpltest.cpp -o build/host/sbpltest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/owncontainertest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \

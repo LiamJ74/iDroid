@@ -611,6 +611,12 @@ bool guest_path_denied(const char* guest_path, bool need_write);
 CheckResult check_path_for_pid(int32_t target_pid, const char* guest_path, bool need_write);
 bool caller_may_manage_containers();
 
+// sandbox-exec's SBPL profile (-p or -f), read as it is exec'd and enforced for files once it
+// applies it (a Sandbox __mac_syscall), for it and everything it starts. A process already in
+// such a profile keeps its own: nesting is not supported.
+void stage_profile(const char* exe, char* const* argv);
+void apply_profile();
+
 // Returns 0 on success or a Darwin errno (EPERM, EINVAL, ENOMEM).
 int issue_extension(const char* ext_class, uint32_t type, const char* subject, uint64_t flags,
                     int32_t target_pid, char* out_tok, size_t out_cap);

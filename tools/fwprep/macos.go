@@ -627,6 +627,9 @@ var macCoreDaemons = map[string]bool{
 // a context, so the password it is given is never verified and the sheet only shakes
 // (issue #3317, twelve "Unable to get LA context" entries in the guest's unified log).
 // It stays on demand like the rest of this list: launchd spawns it when a client asks.
+// com.apple.suhelperd is kept on demand as well: softwareupdated asks it to create the
+// download folder of an update, and with the job cut every download (the Command Line
+// Tools that xcode-select and Homebrew install) fails as "could not be verified".
 var macDisabledDaemons = map[string]bool{
 	"com.apple.DumpPanic":                        true,
 	"com.apple.DumpPanicRecoveryOS":              true,
@@ -699,7 +702,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.symptomsd-diag":                   true,
 	"com.apple.spindump":                         true,
 	"com.apple.SubmitDiagInfo":                   true,
-	"com.apple.suhelperd":                        true,
 	"com.apple.dasd":                             true,
 	"com.apple.coreduetd":                        true,
 	"com.apple.biomed":                           true,
@@ -855,7 +857,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-14\n"
+const macLaunchdPruneVersion = "mac-15\n"
 
 // enableMacMenuBarHost enables the macOS 27 MenuBarAgent.  Its LaunchAgent carries a
 // feature-flag Disabled condition for MenuBarQFA; with the flag off launchd keeps the job

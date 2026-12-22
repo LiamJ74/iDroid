@@ -1244,7 +1244,7 @@ void size_disk() {
   for (size_t i = 0; i < g_nodes.size(); ++i) {
     auto& n = g_nodes[i];
     if (n.id > top) top = n.id;
-    if (n.cls != "IOMedia" && n.cls != "AppleAPFSVolume") continue;
+    if (n.cls != "IOMedia" && n.cls != "AppleAPFSMedia" && n.cls != "AppleAPFSVolume") continue;
     if (n.cls == "IOMedia" && conforms(n, "AppleAPFSMedia") && identity::homeview() && !formatted_container())
       std::erase(n.chain, "AppleAPFSMedia");
     for (auto& kv : n.props.dict)

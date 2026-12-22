@@ -2351,8 +2351,9 @@ bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap, const ch
       int budget = 2048;
       if (try_root(r, 0, &budget, nullptr, 0, Walk::Apps)) return true;
     }
-    // Missed by the walks a bookmark needs: index "/" (once a boot) rather than walk it.
-    if (root) return root_path(fsid, ino, out, cap, true);
+    // Missed by the walks a bookmark needs: index "/" (once a boot) rather than walk it. A
+    // file made since the index was built is looked for below, where new files go.
+    if (root && root_path(fsid, ino, out, cap, true)) return true;
   }
 
   // Prioritize app group and app data containers with dedicated, bounded budgets so

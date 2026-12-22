@@ -763,6 +763,9 @@ int main() {
     // folders firmlinked to Data) the index of "/" answers.
     check(recover(kSystem, extra), "a system file the walks skip is found by the index of /");
     check(recover(kSystem, cache), "a firmlinked file deep in ~/Library is found by the index of /");
+    const std::string fresh = "/private/tmp/made-after-the-index";
+    check(mkdir_p(root3_s + "/private/tmp") && touch(root3_s + fresh) && recover(kSystem, fresh),
+          "a file made after the index of / is found where new files go");
     check(recover(kPreboot, std::string(preboot) + "/Cryptexes/App/System") && recover(kPreboot, service),
           "cold Preboot ancestors and apps outside Applications");
     check(recover(kPreboot, deep), "cold reference deep in an OS cryptex bundle");

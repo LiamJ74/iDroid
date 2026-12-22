@@ -3205,6 +3205,14 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_fstatat64: {
       char hp[path::kMax];
       if (static_cast<uint32_t>(a[3]) & ~d::AT_STAT_FLAGS_) return Sys::fail(d::EINVAL_);
+      // AT_FDONLY: XNU stats the descriptor and ignores the name, which may be NULL (mds
+      // checks each volume it indexes with fstatat(fd, NULL, &st, AT_REALDEV | AT_FDONLY)).
+      // AT_FDCWD is no descriptor: EBADF.
+      if (a[3] & 0x400) {
+        if (static_cast<int32_t>(a[0]) == -2 /*AT_FDCWD*/) return Sys::fail(d::EBADF_);
+        uint64_t args[2] = {a[0], a[2]};
+        return bsd(c, B_fstat64, args);
+      }
       // ditto and a bundle's copyfile ask with AT_SYMLINK_NOFOLLOW_ANY: a last link they are
       // told is a folder or a file is copied as one (a framework's Versions/Current, ...).
       const bool no_links = a[3] & d::AT_SYMLINK_NOFOLLOW_ANY_;

@@ -603,12 +603,12 @@ struct InoCacheStripe {
   shm::Lock lock;
   uint8_t pad[60];
 };
-struct PrebootIndex;
 struct InoCache {
   InoCacheStripe stripes[kInoCacheStripes];
   InoCacheSlot slots[kInoCacheSize];
-  shm::Lock preboot_lock;
-  std::atomic<PrebootIndex*> preboot;
+  // The inode indexes of Preboot and "/" (TreeIndex below), made on a cold lookup.
+  shm::Lock preboot_lock, root_lock;
+  std::atomic<void*> preboot, root;
 };
 InoCache* g_ino_cache = nullptr;
 
@@ -2064,17 +2064,23 @@ namespace {
 constexpr int kInodeWalkDepth = 8;
 enum class Walk { Tree, Apps, Bundle, Contents, Executables };
 
-// The Mac's Preboot tree is sealed for the duration of a boot. Its two
-// cryptexes have ~11k entries, too many for the rotating inode hints. Index
-// their names once, only on a cold lookup. Share the index across processes
-// and store each component once (about 1 MiB, no file data or symlink walks).
-struct PrebootIndex {
-  static constexpr uint32_t kSlots = 32768;
+// Index a tree's names once, on a cold lookup, shared across processes, each component
+// stored once (no file data or symlink walks), for the inodes the rotating hints cannot hold:
+// - the Mac's Preboot volume (its two cryptexes, ~11k entries), sealed for the boot;
+// - "/" (~518k entries of the sealed system volume, and the folders firmlinked to Data, which
+//   report "/"'s device: ~216k more), a ~8 s walk on a Galaxy Z Fold3. mds asks fsgetpath for
+//   tens of thousands of files it has met there. Data changes during the boot: an answer is
+//   checked against the file (lstat) and a file made since is found the other ways.
+// A mount met below the root is another volume's, and is left out.
+// ponytail: "/"'s index is ~35 MiB of the shared arena, zeroed when made; a file mapped
+// read-only (page cache, evictable) if that ever matters.
+template <uint32_t kSlots, uint32_t kNames>
+struct TreeIndex {
   struct Entry {
     uint64_t ino;
     uint32_t parent, name;
   } entries[kSlots];
-  char names[512 * 1024];
+  char names[kNames];
   uint32_t count, used;
 
   // Zero denotes the volume root. Leave at least a quarter of the table free.
@@ -2086,7 +2092,8 @@ struct PrebootIndex {
     return i;
   }
 
-  bool scan(int fd, uint32_t parent, unsigned depth) {
+  // guest holds the folder's guest path ("" for "/"), glen its length; root is the mount.
+  bool scan(int fd, uint32_t parent, unsigned depth, const char* root, char* guest, size_t glen) {
     DIR* dir = fdopendir(fd);
     if (!dir) { close(fd); return false; }
     bool ok = true;
@@ -2096,6 +2103,10 @@ struct PrebootIndex {
       if (!de) { ok = !errno; break; }
       if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") || !de->d_ino) continue;
       const size_t len = strlen(de->d_name) + 1;
+      if (glen + len + 1 >= path::kMax) continue;
+      guest[glen] = '/';
+      memcpy(guest + glen + 1, de->d_name, len);
+      if (other_volume(root, guest)) continue;
       if (count >= kSlots * 3 / 4 || len > sizeof names - used) break;
       const uint32_t i = slot(de->d_ino);
       if (entries[i].ino) continue;
@@ -2105,60 +2116,93 @@ struct PrebootIndex {
       ++count;
       if (depth < 32 && (de->d_type == DT_DIR || de->d_type == DT_UNKNOWN)) {
         int sub = openat(dirfd(dir), de->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (sub >= 0) ok = scan(sub, i, depth + 1);
+        if (sub >= 0) ok = scan(sub, i, depth + 1, root, guest, glen + len);
         else if (de->d_type == DT_DIR || (errno != ENOTDIR && errno != ELOOP)) ok = false;
       }
     }
     closedir(dir);
     return ok;
   }
+
+  static bool other_volume(const char* root, const char* guest) {
+    int n = 0;
+    const Mount* ms = active_mounts(&n);
+    for (int i = 0; i < n; ++i)
+      if (ms[i].on[0] && !strcmp(ms[i].on, guest) && strcmp(ms[i].on, root)) return true;
+    return false;
+  }
+
+  // Made on the first call, published once complete, then shared.
+  static TreeIndex* get(std::atomic<void*>& slot_ptr, shm::Lock& lock, const char* root, int32_t fsid) {
+    auto* index = static_cast<TreeIndex*>(slot_ptr.load(std::memory_order_acquire));
+    if (index) return index;
+    shm::Hold h(lock);
+    index = static_cast<TreeIndex*>(slot_ptr.load(std::memory_order_relaxed));
+    if (index) return index;
+    char host[path::kMax];
+    if (path::resolve(root, true, host) || volume_dev(host) != fsid) {
+      ILOG(kMissing, "inode index of %s: not volume %#x", root, fsid);
+      return nullptr;
+    }
+    int fd = open(host, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return nullptr;
+    index = shm::make<TreeIndex>();
+    char guest[path::kMax];
+    const size_t rlen = strcmp(root, "/") ? strlen(root) : 0;
+    memcpy(guest, root, rlen);
+    // A process short of descriptors must not publish a partial scan for the rest of the boot.
+    if (!index->scan(fd, 0, 0, root, guest, rlen)) {
+      ILOG(kMissing, "inode index of %s: scan failed after %u entries (errno %d)", root, index->count, errno);
+      shm::free(index);
+      return nullptr;
+    }
+    slot_ptr.store(index, std::memory_order_release);
+    return index;
+  }
+
+  bool path_of(const char* root, int32_t fsid, uint64_t ino, char* out, size_t cap) const {
+    uint32_t i = slot(ino);
+    if (!entries[i].ino) return false;
+    char buf[path::kMax], host[path::kMax];
+    size_t pos = sizeof buf - 1;
+    buf[pos] = 0;
+    for (; i; i = entries[i].parent) {
+      const char* part = names + entries[i].name;
+      size_t len = strlen(part);
+      if (pos <= len) return false;
+      pos -= len;
+      memcpy(buf + pos, part, len);
+      buf[--pos] = '/';
+    }
+    const size_t rlen = strcmp(root, "/") ? strlen(root) : 0;
+    if (pos < rlen) return false;
+    pos -= rlen;
+    if (sizeof buf - pos > cap) return false;
+    char* guest = buf + pos;
+    memcpy(guest, root, rlen);
+    struct stat st;
+    if (path::resolve(guest, false, host) || volume_dev(host) != fsid ||
+        lstat(host, &st) || static_cast<uint64_t>(st.st_ino) != ino) return false;
+    record_inode_path(fsid, ino, guest);
+    memcpy(out, guest, sizeof buf - pos);
+    return true;
+  }
 };
+using PrebootIndex = TreeIndex<32768, 512 * 1024>;
+using RootIndex = TreeIndex<1200000, 16u << 20>;
 
 bool preboot_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
   if (!g_ino_cache) return false;
-  char host[path::kMax];
-  auto* index = g_ino_cache->preboot.load(std::memory_order_acquire);
-  if (!index) {
-    shm::Hold h(g_ino_cache->preboot_lock);
-    index = g_ino_cache->preboot.load(std::memory_order_relaxed);
-    if (!index) {
-      if (path::resolve(kMacPreboot, true, host) || volume_dev(host) != fsid) return false;
-      int fd = open(host, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-      if (fd < 0) return false;
-      index = shm::make<PrebootIndex>();
-      // A process short of descriptors must not publish a partial scan for
-      // the rest of the boot.
-      if (!index->scan(fd, 0, 0)) {
-        shm::free(index);
-        return false;
-      }
-      g_ino_cache->preboot.store(index, std::memory_order_release);
-    }
-  }
-  uint32_t i = index->slot(ino);
-  if (!index->entries[i].ino) return false;
-  char buf[path::kMax];
-  size_t pos = sizeof buf - 1;
-  buf[pos] = 0;
-  for (; i; i = index->entries[i].parent) {
-    const char* part = index->names + index->entries[i].name;
-    size_t len = strlen(part);
-    if (pos <= len) return false;
-    pos -= len;
-    memcpy(buf + pos, part, len);
-    buf[--pos] = '/';
-  }
-  if (pos < sizeof kMacPreboot - 1) return false;
-  pos -= sizeof kMacPreboot - 1;
-  if (sizeof buf - pos > cap) return false;
-  char* guest = buf + pos;
-  memcpy(guest, kMacPreboot, sizeof kMacPreboot - 1);
-  struct stat st;
-  if (path::resolve(guest, false, host) || volume_dev(host) != fsid ||
-      lstat(host, &st) || static_cast<uint64_t>(st.st_ino) != ino) return false;
-  record_inode_path(fsid, ino, guest);
-  memcpy(out, guest, sizeof buf - pos);
-  return true;
+  auto* index = PrebootIndex::get(g_ino_cache->preboot, g_ino_cache->preboot_lock, kMacPreboot, fsid);
+  return index && index->path_of(kMacPreboot, fsid, ino, out, cap);
+}
+
+// built: false asks only an index already made (a lookup the cheap walks may answer first).
+bool root_path(int32_t fsid, uint64_t ino, char* out, size_t cap, bool build) {
+  if (!g_ino_cache) return false;
+  auto* index = static_cast<RootIndex*>(g_ino_cache->root.load(std::memory_order_acquire));
+  if (!index && build) index = RootIndex::get(g_ino_cache->root, g_ino_cache->root_lock, "/", fsid);
+  return index && index->path_of("/", fsid, ino, out, cap);
 }
 
 bool find_inode_at(const char* host_dir, const char* guest_dir, int32_t fsid, uint64_t ino,
@@ -2289,6 +2333,8 @@ bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap, const ch
 
   if (d::g_macos_ssv) {
     if (!strcmp(mount, kMacPreboot)) return preboot_path(fsid, ino, out, cap);
+    const bool root = !strcmp(mount, "/");
+    if (root && root_path(fsid, ino, out, cap, false)) return true;
     if (mount == g_fold_mount) {
       int budget = 4096;
       return try_root(mount, 0, &budget, nullptr, 0);
@@ -2305,6 +2351,8 @@ bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap, const ch
       int budget = 2048;
       if (try_root(r, 0, &budget, nullptr, 0, Walk::Apps)) return true;
     }
+    // Missed by the walks a bookmark needs: index "/" (once a boot) rather than walk it.
+    if (root) return root_path(fsid, ino, out, cap, true);
   }
 
   // Prioritize app group and app data containers with dedicated, bounded budgets so

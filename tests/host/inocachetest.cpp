@@ -645,6 +645,7 @@ int main() {
   const std::string deep = std::string(preboot) +
       "/Cryptexes/OS/System/Library/Frameworks/Media.framework/Versions/A/Resources/en.lproj/Info.strings";
   const char* extra = "/System/Applications/Extra.app/Contents/Resources/strings.txt";
+  const char* cache = "/Users/darwin/Library/Caches/Tool/a/b/c/blob";
   bool mac_ok = mkdir_p(root3_s + "/Users/darwin/Downloads/Books") && touch(root3_s + download) &&
                 mkdir_p(root3_s + editor + "/Contents/MacOS") &&
                 touch(root3_s + editor + "/Contents/MacOS/Editor") &&
@@ -654,7 +655,8 @@ int main() {
                 mkdir_p(root3_s + deep.substr(0, deep.rfind('/'))) && touch(root3_s + deep) &&
                 !symlink((root3_s + "/Users/darwin/Downloads").c_str(), (root3_s + preboot + "/link").c_str()) &&
                 mkdir_p(root3_s + "/System/Applications/Extra.app/Contents/Resources") &&
-                touch(root3_s + extra);
+                touch(root3_s + extra) && mkdir_p(root3_s + "/Users/darwin/Library/Caches/Tool/a/b/c") &&
+                touch(root3_s + cache);
   check(mac_ok, "created Mac downloads, app and cryptex fixtures");
   if (mac_ok) {
     auto recover = [&](int32_t fsid, const std::string& guest) {
@@ -757,7 +759,10 @@ int main() {
           "cold references to an app on the Preboot volume");
     check(limited_child(true), "the next child can use the complete Preboot index without scanning");
     check(!recover(kSystem, browser) && !recover(kPreboot, download), "Mac lookup stays on the requested volume");
-    check(!recover(kSystem, extra), "bundle walk skips Resources");
+    // The walks stay on bundle executables; what they miss on "/" (the system volume and the
+    // folders firmlinked to Data) the index of "/" answers.
+    check(recover(kSystem, extra), "a system file the walks skip is found by the index of /");
+    check(recover(kSystem, cache), "a firmlinked file deep in ~/Library is found by the index of /");
     check(recover(kPreboot, std::string(preboot) + "/Cryptexes/App/System") && recover(kPreboot, service),
           "cold Preboot ancestors and apps outside Applications");
     check(recover(kPreboot, deep), "cold reference deep in an OS cryptex bundle");

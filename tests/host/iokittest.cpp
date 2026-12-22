@@ -1948,6 +1948,40 @@ static void test_swap() {
   expect("swap asked: and is asked that way from then on", plain ? 1 : 0, 1);
 }
 
+// APFSExtendedSpaceInfo: AppleAPFSContainer selector 8 through io_connect_method_var_output, an
+// XML dictionary out of line keyed by the container's disk and each volume's BSD name.
+static void test_apfs_space_info() {
+  std::string match, type;
+  putCStr(match, "<dict><key>IOProviderClass</key><string>AppleAPFSContainer</string></dict>");
+  put32(type, 0);
+  const uint64_t iter = ask_port(2804, mig::Kobj::kIoObject, 0, match);
+  const uint64_t node = ask_port(2802, mig::Kobj::kIoIterator, iter);
+  expect("find AppleAPFSContainer", node != ~0ull, 1);
+  if (node == ~0ull) return;
+  const uint64_t conn = ask_port(2862, mig::Kobj::kIoObject, node, type);
+  expect("open AppleAPFSContainer", conn != ~0ull, 1);
+  if (conn == ~0ull) return;
+  auto call = [&](uint32_t selector, std::string* ool) {
+    std::string req;
+    put32(req, selector);
+    put32(req, 0);  // scalar inputs
+    put32(req, 0);  // inband input
+    put64(req, 0);  // ool_input
+    put64(req, 0);  // ool_input_size
+    put32(req, 0);  // inband output capacity
+    put32(req, 0);  // scalar outputs
+    return ask(2872, static_cast<uint32_t>(conn), req, nullptr, mig::Kobj::kIoConnect, nullptr, ool);
+  };
+  std::string ool;
+  expect("APFS space info", call(8, &ool), 0);
+  expect("APFS space info is XML", ool.rfind("<dict>", 0) == 0 && !ool.empty() && ool.back() == 0, 1);
+  expect("APFS space info keys the container's disk",
+         ool.find("<key>disk1</key>") != std::string::npos && ool.find("<key>Volume count</key>") != std::string::npos, 1);
+  expect("APFS space info has the Data volume",
+         ool.find("<key>disk1s2</key>") != std::string::npos && ool.find("<key>fs_used</key>") != std::string::npos, 1);
+  expect("APFS other selectors unsupported", call(9, &ool) != 0, 1);
+}
+
 // AppleKeyStore selector 17 (aks_get_device_state) and 35 (aks_get_extended_device_state, read by
 // SpringBoard) answer the same DER set, sls = 3: a device without a passcode.
 static void test_keystore() {
@@ -2245,6 +2279,17 @@ int main() {
       {"id", Val(13)}, {"planes", Val(1)}, {"props", Val::dictOf({})},
       {"children", Val::arrOf({})},
   });
+  // The APFS layers on the partition, as fwprep builds a Mac's: scheme, synthesized disk1,
+  // container, one Data volume.
+  auto apfs_node = [](const char* cls, uint64_t id, Val props, Val kids) {
+    return Val::dictOf({{"name", Val(cls)}, {"class", Val(cls)}, {"chain", Val::arrOf({Val(cls), Val("IOService")})},
+                        {"id", Val(id)}, {"planes", Val(1)}, {"props", props}, {"children", kids}});
+  };
+  Val apfsScheme = apfs_node("AppleAPFSContainerScheme", 40, Val::dictOf({}), Val::arrOf({
+      apfs_node("AppleAPFSMedia", 41, Val::dictOf({{"BSD Name", Val("disk1")}, {"Whole", Val(true)}}), Val::arrOf({
+          apfs_node("AppleAPFSContainer", 42, Val::dictOf({}), Val::arrOf({
+              apfs_node("AppleAPFSVolume", 43, Val::dictOf({{"BSD Name", Val("disk1s2")}, {"RoleValue", Val(uint64_t{0x40})}}),
+                        Val::arrOf({}))}))}))}));
   // Legacy physical disk fixture without an IOBlockStorageDevice wrapper: size_disk()
   // inserts one so parent iteration from disk0s1 finds it and its child IOMedia size.
   Val containerMedia = Val::dictOf({
@@ -2252,7 +2297,7 @@ int main() {
       {"chain", Val::arrOf({Val("IOMedia"), Val("IOStorage"), Val("IOService"), Val("IORegistryEntry"), Val("OSObject")})},
       {"id", Val(16)}, {"planes", Val(1)},
       {"props", Val::dictOf({{"BSD Name", Val("disk0s1")}, {"Whole", Val(false)}, {"Size", Val(uint64_t{128} << 30)}})},
-      {"children", Val::arrOf({})},
+      {"children", Val::arrOf({apfsScheme})},
   });
   Val physicalDisk = Val::dictOf({
       {"name", Val("APPLE SSD")}, {"class", Val("IOMedia")},
@@ -2472,6 +2517,7 @@ int main() {
   test_interrupted_carplay_detach();
   test_keystore();
   test_user_volume();
+  test_apfs_space_info();
   test_aks_ref_key_dispatch();
 
   // Battery interest registration must succeed when the battery link is enabled even

@@ -5908,6 +5908,57 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       } else out.ret = kIOReturnBadArgument;
       return true;
     }
+    case 2872: {  // io_connect_method_var_output: the struct output a buffer the kernel allocates
+      if (!conn) { out.ret = kIOReturnBadArgument; return true; }
+      const uint32_t selector = rd.u32();
+      std::vector<uint64_t> scalars(std::min(rd.u32(), 16u));  // io_scalar_inband64_t: 16 at most
+      rd.scalars(scalars);
+      const Node& n = g_nodes[conn->node];
+      // APFSExtendedSpaceInfo: AppleAPFSContainer's selector 8 answers a dictionary of the
+      // container (by its disk's BSD name) and of each volume, as APFS.framework reads it on a
+      // Mac. One host file system holds every volume: its use is all the Data volume's.
+      if (n.cls != "AppleAPFSContainer" || selector != 8 || n.parent < 0) {
+        ILOG(kMissing, "io_connect_method_var_output %s selector %u", n.cls.c_str(), selector);
+        out.ret = kIOReturnUnsupported;
+        return true;
+      }
+      const Value* disk = g_nodes[n.parent].props.get("BSD Name");
+      char hp[path::kMax];
+      path::resolve("/private/var", true, hp);
+      struct statfs hs{};
+      statfs(hp, &hs);
+      const uint64_t size = uint64_t{hs.f_blocks} * hs.f_bsize, free = uint64_t{hs.f_bavail} * hs.f_bsize;
+      Value info, cont;
+      info.t = cont.t = Value::kDict;
+      uint64_t volumes = 0;
+      for (int c : n.children) {
+        const Node& v = g_nodes[c];
+        const Value* bsd = v.props.get("BSD Name");
+        const Value* role = v.props.get("RoleValue");
+        if (v.cls != "AppleAPFSVolume" || !bsd) continue;
+        ++volumes;
+        const bool data = role && role->num == 0x40;
+        Value d;
+        d.t = Value::kDict;
+        d.dict = {{"Role", make_num(role ? role->num : 0, 32)}, {"fs_free", make_num(free)},
+                  {"fs_quota", make_num(0)}, {"fs_reserve", make_num(0)}, {"fs_size", make_num(size)},
+                  {"fs_used", make_num(data ? size - free : 0)}};
+        info.dict.push_back({bsd->s, std::move(d)});
+      }
+      cont.dict = {{"Max volume count", make_num(100, 32)}, {"Volume count", make_num(volumes, 32)},
+                   {"blksize", make_num(4096, 32)}, {"free", make_num(free)}, {"reserve", make_num(0)},
+                   {"size", make_num(size)}, {"used", make_num(size - free)}};
+      info.dict.insert(info.dict.begin(), {disk ? disk->s : std::string(), std::move(cont)});
+      std::string x;  // read with IOCFUnserialize: XML text, NUL-terminated
+      xml(x, info);
+      std::vector<uint8_t> bytes(x.begin(), x.end());
+      bytes.push_back(0);
+      ool_reply(out, bytes);
+      out.inband(nullptr, 0);
+      out.u32(0);  // scalar outputs
+      out.u32(static_cast<uint32_t>(g_ool.size()));
+      return true;
+    }
     case 2865: case 2866: {  // io_connect_method, io_connect_async_method
       // The GPU bundle's calls are every frame's: in the log only with the traps.
       const bool event_port = kind == Kobj::kIoConnect && (rq.kobj_data & gpu::kEventPortTag);

@@ -68,10 +68,12 @@ bool to_host(const char* guest, char* host) {
   return true;
 }
 
+// One for every guest process: each is a fork of the first, which maps it. What a program learns
+// of the system's folders the next one need not ask the host again, and a lookup writes nothing.
 constexpr size_t kSysCacheSlots = 1024;
 struct alignas(64) SysCacheSlot {
-  std::atomic_flag busy{};
-  bool valid{false};
+  // Odd while it is written. A writer killed at it leaves it so: that slot serves no more.
+  std::atomic<uint32_t> seq{0};
   uint8_t kind{0};  // 1 = dir, 2 = symlink, 3 = nothing there (a Mac's sealed volume only)
   uint16_t klen{0};
   uint16_t tlen{0};
@@ -81,7 +83,7 @@ struct alignas(64) SysCacheSlot {
   char key[256];
   char target[256];
 };
-SysCacheSlot g_sys_cache[kSysCacheSlots];
+SysCacheSlot* g_sys_cache = nullptr;
 std::atomic<uint32_t> g_local_sys_cache_gen{1};
 std::atomic<uint32_t>* g_sys_cache_gen = &g_local_sys_cache_gen;
 void* g_sys_cache_gen_map = nullptr;
@@ -130,32 +132,35 @@ bool is_cacheable_system_path(const char* guest, size_t len) {
 
 bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t* kind_out,
                       char* target_out, size_t* tlen_out, uint64_t* dir_ino = nullptr) {
-  SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
-  if (slot.busy.test_and_set(std::memory_order_acquire)) return false;
+  if (!g_sys_cache) return false;
+  const SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
+  const uint32_t seq = slot.seq.load(std::memory_order_acquire);
+  if (!seq || (seq & 1)) return false;
+  // What is read may be half written: it counts only if the number is still the same after it.
   bool hit = false;
-  if (slot.valid && slot.gen == gen && slot.hash == h && slot.klen == klen &&
-      memcmp(slot.key, key, klen) == 0) {
+  if (slot.gen == gen && slot.hash == h && slot.klen == klen && memcmp(slot.key, key, klen) == 0) {
     if (slot.kind == 1 || slot.kind == 3) {
       *kind_out = slot.kind;
       if (dir_ino && slot.kind == 1) *dir_ino = slot.dir_ino;
       hit = true;
-    } else if (slot.kind == 2 && target_out && slot.tlen < 256) {
+    } else if (const size_t tlen = slot.tlen; slot.kind == 2 && target_out && tlen < sizeof slot.target) {
       *kind_out = 2;
-      if (tlen_out) *tlen_out = slot.tlen;
-      memcpy(target_out, slot.target, slot.tlen + 1);
+      if (tlen_out) *tlen_out = tlen;
+      memcpy(target_out, slot.target, tlen + 1);
       hit = true;
     }
   }
-  slot.busy.clear(std::memory_order_release);
-  return hit;
+  std::atomic_thread_fence(std::memory_order_acquire);
+  return hit && slot.seq.load(std::memory_order_relaxed) == seq;
 }
 
 void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t kind,
                       const char* target, size_t tlen, uint64_t dir_ino = 0) {
-  if (klen >= 256 || (kind == 2 && tlen >= 256)) return;
+  if (!g_sys_cache || klen >= 256 || (kind == 2 && tlen >= 256)) return;
   SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
-  if (slot.busy.test_and_set(std::memory_order_acquire)) return;
-  slot.valid = false;
+  uint32_t seq = slot.seq.load(std::memory_order_relaxed);
+  if ((seq & 1) || !slot.seq.compare_exchange_strong(seq, seq + 1, std::memory_order_acquire)) return;
+  std::atomic_thread_fence(std::memory_order_release);
   slot.gen = gen;
   slot.hash = h;
   slot.klen = static_cast<uint16_t>(klen);
@@ -168,8 +173,7 @@ void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
   } else {
     slot.tlen = 0;
   }
-  slot.valid = true;
-  slot.busy.clear(std::memory_order_release);
+  slot.seq.store(seq + 2 ? seq + 2 : 2, std::memory_order_release);
 }
 
 }  // namespace
@@ -198,7 +202,11 @@ void set_root(const char* r_in) {
     munmap(g_sys_cache_gen_map, 4096);
     g_sys_cache_gen_map = nullptr;
   }
-  for (SysCacheSlot& slot : g_sys_cache) slot.valid = false;
+  // Without it every lookup asks the host.
+  constexpr size_t kBytes = sizeof(SysCacheSlot) * kSysCacheSlots;
+  if (g_sys_cache) munmap(g_sys_cache, kBytes);
+  void* cache = mmap(nullptr, kBytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  g_sys_cache = cache == MAP_FAILED ? nullptr : static_cast<SysCacheSlot*>(cache);
   invalidate_sys_cache();
 }
 

@@ -682,6 +682,23 @@ int main() {
       printf("%s missing %s\n", ok ? "ok" : "FAIL", name);
       if (!ok) ++failures;
     }
+    // What a child learns of it, its parent knows.
+    {
+      const char* name = "/usr/lib/absent-to-a-child";
+      const std::string made = std::string(root) + name;
+      bool missing = false;
+      const pid_t child = fork();
+      if (child == 0) _exit(path::resolve_stat(name, true, host_buf, &rst, &have_st, nullptr, nullptr, &missing) || !missing);
+      int status = 1;
+      waitpid(child, &status, 0);
+      if (int fd = open(made.c_str(), O_CREAT | O_WRONLY, 0644); fd >= 0) close(fd);
+      path::resolve_stat(name, true, host_buf, &rst, &have_st, nullptr, nullptr, &missing);
+      unlink(made.c_str());
+      path::invalidate_sys_cache();
+      const bool ok = !status && missing && !have_st;
+      printf("%s a child's lookup serves its parent\n", ok ? "ok" : "FAIL");
+      if (!ok) ++failures;
+    }
     // fchdir may use the host's canonical directory only inside the sealed
     // tree. Neither a file nor an invalid fd may change the caller's cwd.
     for (const char* dir : {"/usr/lib", "/usr/local", "/System/Library/Caches", "/System/Volumes/Data"}) {

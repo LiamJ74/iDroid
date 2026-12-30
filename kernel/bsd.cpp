@@ -2696,6 +2696,7 @@ struct RwQueue {
 constexpr int kRwQueues = 512;
 constexpr int64_t kRwIdleSeconds = 10;  // XNU frees a queue nobody used for this long
 RwQueue g_rw_queues[kRwQueues];
+bool g_rw_used = false;  // since the last reset, which leaves alone what nobody wrote
 Lock g_rw_lock;
 
 void rw_table_lock() { g_rw_lock.lock(); }
@@ -2721,6 +2722,7 @@ RwQueue* rw_queue(uint64_t addr) {
     if (!spare || (spare->addr && (!q.addr || q.used_at < spare->used_at))) spare = &q;
   }
   if (!spare) return nullptr;
+  g_rw_used = true;
   spare->clear();
   spare->init_cleared = false;
   spare->addr = addr;
@@ -2940,6 +2942,7 @@ struct alignas(64) UlockStripe {
   UlockWaiterSlot slots[kUlockStripeSlots]{};
 };
 UlockStripe g_ulock_stripes[kUlockStripes];
+std::atomic<bool> g_ulock_used{false};  // as g_rw_used, and set before a stripe is locked
 // Overflow table used only when a single stripe holds more than kUlockStripeSlots distinct
 // contended unfair-lock addresses simultaneously. Lock order is always stripe.lock -> overflow.
 Lock g_ulock_overflow_lock;
@@ -3192,14 +3195,16 @@ void reset_sync_after_fork(bool exec) {
   memobj::reset_lock_after_fork();
   vm::reset_reclaim_lock_after_fork();
   reset_volume_uuid_cache_after_fork();
-  for (auto& s : g_ulock_stripes) {
-    new (&s.lock) Lock();
-    s.total.store(0, std::memory_order_relaxed);
-    for (auto& w : s.slots) w = {0, 0};
+  if (g_ulock_used.exchange(false, std::memory_order_relaxed)) {
+    for (auto& s : g_ulock_stripes) {
+      new (&s.lock) Lock();
+      s.total.store(0, std::memory_order_relaxed);
+      for (auto& w : s.slots) w = {0, 0};
+    }
+    new (&g_ulock_overflow_lock) Lock();
+    g_ulock_overflow_total.store(0, std::memory_order_relaxed);
+    for (auto& w : g_ulock_overflow) w = {0, 0};
   }
-  new (&g_ulock_overflow_lock) Lock();
-  g_ulock_overflow_total.store(0, std::memory_order_relaxed);
-  for (auto& w : g_ulock_overflow) w = {0, 0};
   // A fork's child has none of the threads that waited. One may have been changing a list, so
   // the child leaves the entries alone. An exec has seen every other thread out of its call:
   // the lists are whole, no lock is held, and the entries serve the new image.
@@ -3211,7 +3216,8 @@ void reset_sync_after_fork(bool exec) {
       mutex_release(b, g);
     }
   }
-  for (auto& q : g_rw_queues) q = RwQueue{};
+  if (g_rw_used) for (auto& q : g_rw_queues) q = RwQueue{};
+  g_rw_used = false;
   new (&g_rw_lock) Lock();
 }
 
@@ -3466,6 +3472,7 @@ int32_t ulock_waiter_count(uint64_t addr) {
 }
 
 void ulock_waiter_enter(uint64_t addr) {
+  g_ulock_used.store(true, std::memory_order_relaxed);
   UlockStripe& s = ulock_stripe(addr);
   Hold h(s.lock);
   int free_slot = -1;

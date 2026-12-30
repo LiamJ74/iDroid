@@ -78,6 +78,7 @@ struct Held {
   int fd;
 };
 Held held[kSlots];
+bool held_any = false;  // a fork need not read what was never written
 constexpr timeval timeout{5, 0};
 
 // Only the creating process can close its high descriptors. The task's IPC
@@ -231,6 +232,7 @@ void* serve(void*) {
       else {
         if (h.key) close(h.fd);
         h = {key, fd};
+        held_any = true;
       }
     } else if (op == Op::Copy && h.key == key && key) {
       result = h.fd;
@@ -372,11 +374,12 @@ void after_fork(bool child) {
     if (child) {
       close(server);
       server = -1;
-      for (auto& h : held) {
+      if (held_any) for (auto& h : held) {
         if (!h.key) continue;
         close(h.fd);
         h = {};  // The child can reuse this number for a guest descriptor.
       }
+      held_any = false;
     }
     server_lock.unlock();
   }
